@@ -16,6 +16,7 @@ from numpy.testing import assert_allclose
 import kingmaker.fitting as fitting_module
 from kingmaker.fitting import KingPSFFitter
 from kingmaker.pdf import KingPDF
+from kingmaker.utils import angular_distance
 
 RNG_SEED = 42
 
@@ -375,6 +376,23 @@ class TestKingPSFFitterExtensionGrid:
         result = fitter.fit_all_bins(verbose=False)
         assert_allclose(result["alpha"], fitter._alpha_guess)
         assert np.all(result["histograms"].sum(axis=-1) > 0)
+
+    def test_unfit_bin_filled_from_median_dpsi(self):
+        rng = np.random.default_rng(RNG_SEED)
+        aux = np.r_[np.zeros(3000), np.ones(50)]
+        events = _make_events(3050, np.radians(1.0), 2.5, "aux", aux, rng)
+        fitter = KingPSFFitter(
+            events,
+            parametrization_bins={"aux": [-0.5, 0.5, 1.5]},
+            minimum_counts=100,
+            weight_field=None,
+        )
+        fitter.fit_all_bins(verbose=False)
+        dpsi = angular_distance(events["ra"][3000:], events["dec"][3000:], 0.0, 0.0)
+        alpha, beta = fitter.fit_alpha[0, 0, 1], fitter.fit_beta[0, 0, 1]
+        assert fitter.fit_quality[0, 0, 1] == 0
+        assert beta == fitter.fit_beta[0, 0, 0]
+        assert_allclose(fitter.king_pdf.cdf(np.sort(dpsi)[24], alpha, beta), 0.5)
 
     def test_extension_fit_independent_of_grid(self):
         rng = np.random.default_rng(RNG_SEED)

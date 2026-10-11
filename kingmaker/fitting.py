@@ -2,12 +2,18 @@ from typing import Any, cast
 
 import numpy as np
 import numpy.typing as npt
-from scipy.optimize import minimize
+from scipy.optimize import brentq, minimize
 from tqdm import tqdm
 
 from .distribution import _cdf_and_gradient
 from .pdf import KingPDF
 from .utils import _bin_index, angular_distance, offset_position
+
+
+def _weighted_median(values: npt.NDArray[np.floating], weights: npt.NDArray[np.floating]) -> float:
+    order = np.argsort(values)
+    cumulative = np.cumsum(weights[order])
+    return float(values[order][np.searchsorted(cumulative, 0.5 * cumulative[-1])])
 
 
 class KingPSFFitter:
@@ -35,6 +41,8 @@ class KingPSFFitter:
         Number of bins in angular error (dpsi) for fitting. Default is 101.
     minimum_counts : int, optional
         Minimum number of events required in a bin for fitting. Default is 100.
+        Unfit bins use the median fitted beta and the alpha matching their
+        median angular error.
     remove_weight_outliers : bool
         If True, remove events with weights beyond the bounds of weight_outlier_percentiles
         (calculated per parametrization bin) from the fit. Used to stabilize fits by removing
@@ -352,6 +360,7 @@ class KingPSFFitter:
 
         n_fitted = 0
         n_skipped = 0
+        dpsi_median = np.full(self.fit_alpha.shape, np.nan)
         total_bins = np.prod(self.parametrization_shape)
         for bin_indices in tqdm(np.ndindex(*self.parametrization_shape), total=total_bins):
             flat_idx = int(np.ravel_multi_index(bin_indices, tuple(self.parametrization_shape)))
@@ -400,6 +409,10 @@ class KingPSFFitter:
                     n_events = len(local_idx)
                     param_idx = (ext_idx, g_idx) + tuple(bin_indices)
                     self.event_counts[param_idx] = n_events
+                    if n_events > 0:
+                        dpsi_median[param_idx] = _weighted_median(
+                            bin_dpsi[local_idx], bin_weights[local_idx]
+                        )
 
                     # Skip if insufficient events
                     if n_events < self.minimum_counts:
@@ -415,8 +428,11 @@ class KingPSFFitter:
                     else:
                         n_skipped += 1
 
+        n_filled = self._fill_unfit_bins(dpsi_median)
+
         if verbose:
             print(f"\nFitted {n_fitted} bins, skipped {n_skipped} bins")
+            print(f"Filled {n_filled} skipped bins from median dpsi")
             print("\nFitting complete!")
 
         return {
@@ -430,6 +446,47 @@ class KingPSFFitter:
             "parametrization_bins": self.parametrization_bins,  # type: ignore[dict-item]
             "extension_grid": self.extension_grid,
         }
+
+    def _fill_unfit_bins(self, dpsi_median: npt.NDArray[np.floating]) -> int:
+        """
+        Set unfit bins with events to the median fitted beta and the alpha
+        whose King median equals the bin's median dpsi.
+
+        Parameters
+        ----------
+        dpsi_median : ndarray
+            Weighted median dpsi per bin, NaN for bins without events.
+
+        Returns
+        -------
+        int
+            Number of bins filled.
+        """
+
+        def residual(alpha, median, beta):
+            return float(self.king_pdf.cdf(median, alpha, beta)) - 0.5
+
+        lo, hi = np.nextafter(1e-4, np.pi), np.nextafter(self.angular_cutoff, 0)
+        n_filled = 0
+        for ext_gamma in np.ndindex(*self.fit_alpha.shape[:2]):
+            fitted = self.fit_quality[ext_gamma] > 0
+            if not fitted.any():
+                continue
+            beta = float(np.median(self.fit_beta[ext_gamma][fitted]))
+            unfit = ~fitted & np.isfinite(dpsi_median[ext_gamma])
+            for bin_indices in zip(*np.nonzero(unfit), strict=True):
+                param_idx = ext_gamma + tuple(bin_indices)
+                median = dpsi_median[param_idx]
+                if residual(hi, median, beta) >= 0:
+                    alpha = hi
+                elif residual(lo, median, beta) <= 0:
+                    alpha = lo
+                else:
+                    alpha = brentq(residual, lo, hi, args=(median, beta))
+                self.fit_alpha[param_idx] = alpha
+                self.fit_beta[param_idx] = beta
+                n_filled += 1
+        return n_filled
 
     def _cdf_anderson_darling(self, cdf_hist, n_eff, bins, alpha, beta):
         """
