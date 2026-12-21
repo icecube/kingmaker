@@ -11,6 +11,7 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
+from numpy.lib.recfunctions import append_fields
 from numpy.testing import assert_allclose
 
 import kingmaker.fitting as fitting_module
@@ -117,6 +118,36 @@ class TestKingPSFFitterStructure:
         )
         assert np.all(np.diff(fitter.parametrization_bins["aux"]) > 0)
         fitter.get_interpolator()
+
+    def test_bin_with_weights_uses_weighted_percentiles(self):
+        rng = np.random.default_rng(RNG_SEED)
+        aux_vals = rng.uniform(0, 1, 20000)
+        events = _make_events(20000, np.radians(1.0), 2.5, "aux", aux_vals, rng)
+        ow = np.where(aux_vals < 0.5, 1.0, 3.0)
+        events = append_fields(events, ["ow", "trueE"], [ow, np.ones(20000)], usemask=False)
+        edges = {
+            flag: KingPSFFitter(
+                events,
+                parametrization_bins={"aux": 2},
+                spectral_indices=[2.0, 3.0],
+                bin_with_weights=flag,
+            ).parametrization_bins["aux"][1]
+            for flag in (False, True)
+        }
+        assert_allclose(edges[False], 0.5, atol=0.02)
+        assert_allclose(edges[True], 2 / 3, atol=0.02)
+
+    def test_results_record_bin_with_weights(self, tmp_path):
+        rng = np.random.default_rng(RNG_SEED)
+        events = _make_events(500, np.radians(1.0), 2.5, "aux", np.zeros(500), rng)
+        fitter = KingPSFFitter(
+            events,
+            parametrization_bins={"aux": [-1.0, 1.0]},
+            weight_field=None,
+            bin_with_weights=True,
+        )
+        np.savez(tmp_path / "cache.npz", **fitter.fit_all_bins(verbose=False))
+        assert np.load(tmp_path / "cache.npz")["bin_with_weights"]
 
     def test_missing_energy_field_raises(self):
         rng = np.random.default_rng(RNG_SEED)

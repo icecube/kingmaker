@@ -68,6 +68,9 @@ class KingPSFFitter:
         Source extension widths (Gaussian sigma) in radians, non-negative.
         Each event's true position is displaced by a Rayleigh(extension)-magnitude
         offset before computing dpsi. Default is [0.0], the point-source case.
+    bin_with_weights : bool, optional
+        If True, integer bin specs use signal-weighted percentiles, with weights
+        averaged over spectral_indices. Default is False.
 
     Attributes
     ----------
@@ -101,9 +104,11 @@ class KingPSFFitter:
         spectral_indices: list[float] | npt.NDArray[np.floating] | None = None,
         angular_cutoff: float = np.pi,
         extension_grid: list[float] | npt.NDArray[np.floating] | None = None,
+        bin_with_weights: bool = False,
     ) -> None:
         """Initialize the KingPSFFitter."""
         self.signal_events = signal_events
+        self.bin_with_weights = bin_with_weights
         self.remove_weight_outliers = remove_weight_outliers
         self.weight_outlier_percentiles = weight_outlier_percentiles
 
@@ -219,11 +224,20 @@ class KingPSFFitter:
         dict
             Dictionary mapping field names to bin edge arrays.
         """
+        weights = None
+        if self.bin_with_weights and self.weight_field is not None:
+            ow = self.signal_events[self.weight_field]
+            true_e = self.signal_events[self.true_energy_name]
+            weights = np.zeros(len(ow))
+            for gamma in self.spectral_indices:
+                gamma_weights = ow * true_e ** (-gamma)
+                weights += gamma_weights / gamma_weights.sum()
+
         bins_dict = {}
         for key, val in parametrization_bins.items():
             if isinstance(val, int):
                 # Create equal-probability bins
-                bins_dict[key] = self._get_percentile_bins(val, self.signal_events[key])
+                bins_dict[key] = self._get_percentile_bins(val, self.signal_events[key], weights)
             elif isinstance(val, (tuple, list, np.ndarray)):
                 bins_dict[key] = np.asarray(val)
             else:
@@ -341,6 +355,7 @@ class KingPSFFitter:
             - 'event_counts': number of events per bin
             - 'parametrization_bins': bin edges
             - 'extension_grid': the extension values fit
+            - 'bin_with_weights': whether bins used weighted percentiles
         """
         if rng is None:
             rng = np.random.default_rng(0)
@@ -411,7 +426,7 @@ class KingPSFFitter:
                     self.event_counts[param_idx] = n_events
                     if n_events > 0:
                         dpsi_median[param_idx] = _weighted_median(
-                            bin_dpsi[local_idx], bin_weights[local_idx]
+                            np.asarray(bin_dpsi)[local_idx], bin_weights[local_idx]
                         )
 
                     # Skip if insufficient events
@@ -445,6 +460,7 @@ class KingPSFFitter:
             "event_counts": self.event_counts,
             "parametrization_bins": self.parametrization_bins,  # type: ignore[dict-item]
             "extension_grid": self.extension_grid,
+            "bin_with_weights": np.array(self.bin_with_weights),
         }
 
     def _fill_unfit_bins(self, dpsi_median: npt.NDArray[np.floating]) -> int:
