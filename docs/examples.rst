@@ -27,7 +27,7 @@ right ascension for signal-subtraction likelihoods.
    # inverse CDF. These are offsets from the source, not full positions --
    # combine with a uniformly-random position angle to get a reconstructed
    # (ra, dec) for a given true source position.
-   psi = king.sample(10_000, alpha, beta, n_grid=10_000)
+   psi = king.sample(10_000, alpha, beta)
 
 **Averaging over right ascension**
 
@@ -69,9 +69,6 @@ scrambling, for a source at a given true declination.
 - ``angular_cutoff`` (constructor): truncates the PDF's support and
   renormalizes. Use this to restrict evaluation to a search window instead
   of the full sphere.
-- ``n_grid`` (``sample``): size of the CDF lookup grid used for inverse
-  transform sampling. Higher values trade memory/setup time for accuracy;
-  the default of 10000 gives roughly arcminute accuracy.
 - ``source_declination`` / ``points_alpha`` / ``points_beta`` /
   ``n_signed_delta_dec`` / ``n_ra_bins`` (:class:`~kingmaker.pdf.MarginalizedKingPDF`
   constructor): control the source positions and interpolation grid for the

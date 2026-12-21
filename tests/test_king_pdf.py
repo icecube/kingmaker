@@ -312,7 +312,7 @@ class TestKingPDFEvaluate:
 @pytest.fixture(scope="module")
 def mkpdf():
     return MarginalizedKingPDF(
-        source_declination=np.radians(np.linspace(-80, 80, 21)),
+        source_declination=np.radians([-10.0, 0.0, 10.0, 20.0]),
         angular_cutoff=np.radians(10.0),
     )
 

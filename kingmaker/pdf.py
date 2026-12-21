@@ -206,7 +206,6 @@ class KingPDF:
         alpha: float,
         beta: float,
         rng: np.random.Generator | None = None,
-        n_grid: int = 10000,
     ) -> npt.NDArray[np.floating]:
         """
         Sample angular separations from the King distribution via inverse CDF.
@@ -221,10 +220,6 @@ class KingPDF:
             King distribution beta parameter (tail weight).
         rng : np.random.Generator, optional
             Random number generator. If None, uses np.random.default_rng().
-        n_grid : int, optional
-            Number of points in the CDF lookup grid. Higher values give more
-            accurate sampling at the cost of memory and setup time. Default
-            is 10000, which gives ~arcminute accuracy.
 
         Returns
         -------
@@ -239,9 +234,14 @@ class KingPDF:
 
         if rng is None:
             rng = np.random.default_rng()
-        psi_grid = np.linspace(1e-6, self.angular_cutoff, n_grid)
-        cdf_grid = cast(npt.NDArray[np.floating], self.cdf(psi_grid, alpha, beta))
-        return np.interp(rng.uniform(0, cdf_grid[-1], n), cdf_grid, psi_grid)
+
+        # Exact inverse of the King CDF.
+        alpha2beta = alpha**2 * beta
+        tail = -np.expm1((1 - beta) * np.log1p((1 - np.cos(self.angular_cutoff)) / alpha2beta))
+        u = rng.uniform(0, 1, n)
+        one_minus_cos = alpha2beta * np.expm1(np.log1p(-u * tail) / (1 - beta))
+        psi: npt.NDArray[np.floating] = 2 * np.arcsin(np.sqrt(np.minimum(one_minus_cos / 2, 1)))
+        return psi
 
     def evaluate(
         self,
