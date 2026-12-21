@@ -124,6 +124,11 @@ class TestKingPDFEval:
         with pytest.raises(ValueError):
             king.cdf(1.0, 0.01, 0.5)
 
+    @pytest.mark.parametrize("alpha, beta", [(np.nan, 2.0), (0.01, np.inf)])
+    def test_nonfinite_params_raise(self, alpha, beta):
+        with pytest.raises(ValueError, match="finite"):
+            KingPDF().pdf(0.0, alpha, beta)
+
     def test_broadcasting_alpha_array(self):
         """Evaluate PDF at one angle with multiple alpha values."""
         king = KingPDF()

@@ -12,6 +12,16 @@ from .distribution import _beta_bounds, _log10pi, _norm, _unnormalized_cdf, _unn
 from .utils import _build_marginalized_grid, angular_distance
 
 
+def _check_params(
+    alpha: float | npt.NDArray[np.floating], beta: float | npt.NDArray[np.floating]
+) -> None:
+    """Raise ValueError if alpha or beta is outside the King distribution's domain."""
+    if not np.all(np.isfinite(alpha) & (alpha > 0)):
+        raise ValueError("alpha must be finite and > 0 for the King distribution.")
+    if not np.all(np.isfinite(beta) & (beta > 1)):
+        raise ValueError("beta must be finite and > 1 for the King distribution.")
+
+
 class KingPDF:
     """
     Calculate the probability density function (PDF) and cumulative distribution
@@ -117,11 +127,7 @@ class KingPDF:
         ndarray
             Normalized PDF value(s) with units of probability/steradian.
         """
-        if np.any(alpha <= 0):
-            raise ValueError("Received alpha <= 0. The King distribution is not defined here.")
-        if np.any(beta <= 1):
-            raise ValueError("Received beta <= 1. The King distribution is not defined here.")
-
+        _check_params(alpha, beta)
         x, alpha, beta = np.broadcast_arrays(np.asarray(x, dtype=np.float64), alpha, beta)
         normalized_pdf = np.zeros(x.shape)
         mask = x <= self.angular_cutoff
@@ -155,15 +161,7 @@ class KingPDF:
         ndarray
             Normalized CDF value(s) (cumulative probability).
         """
-        if np.any(alpha <= 0):
-            raise ValueError(
-                "Received alpha <= 0. The King distribution is onlydefined for alpha > 0."
-            )
-        if np.any(beta <= 1):
-            raise ValueError(
-                "Received beta <= 1. The King distribution is onlydefined for beta > 1."
-            )
-
+        _check_params(alpha, beta)
         x, alpha, beta = np.broadcast_arrays(np.asarray(x, dtype=np.float64), alpha, beta)
         normalized_cdf = np.ones(x.shape)
         mask = x <= self.angular_cutoff
@@ -197,12 +195,7 @@ class KingPDF:
         ndarray
             Angular separations in radians, shape (n,).
         """
-
-        if np.any(alpha <= 0):
-            raise ValueError("Received alpha <= 0. The PDF is not defined here.")
-        if np.any(beta <= 1):
-            raise ValueError("Received beta <= 1. The PDF is not defined here.")
-
+        _check_params(alpha, beta)
         if rng is None:
             rng = np.random.default_rng()
 
@@ -447,14 +440,6 @@ class MarginalizedKingPDF:
         )
         # self._grid has shape (n_sources, n_alpha, n_beta, n_signed_delta_dec)
 
-    @staticmethod
-    def _check_params(alpha: npt.NDArray[np.floating], beta: npt.NDArray[np.floating]) -> None:
-        """Raise ValueError if alpha or beta is outside the King distribution's domain."""
-        if not np.all(np.isfinite(alpha) & (alpha > 0)):
-            raise ValueError("alpha must be finite and > 0 for the King distribution.")
-        if not np.all(np.isfinite(beta) & (beta > 1)):
-            raise ValueError("beta must be finite and > 1 for the King distribution.")
-
     def _interpolate(self, queries: npt.NDArray[np.floating]) -> npt.NDArray[np.floating]:
         """
         Interpolate the grid, clamping alpha and beta to its edges.
@@ -539,7 +524,7 @@ class MarginalizedKingPDF:
         x = np.atleast_1d(x)
         alpha = np.atleast_1d(alpha)
         beta = np.atleast_1d(beta)
-        self._check_params(alpha, beta)
+        _check_params(alpha, beta)
 
         signed_delta_dec = x - float(source_dec)
         within = np.abs(signed_delta_dec) <= self.angular_cutoff
@@ -605,7 +590,7 @@ class MarginalizedKingPDF:
         event_decs = np.asarray(event_decs, dtype=np.float64)
         alpha = np.asarray(alpha, dtype=np.float64)
         beta = np.asarray(beta, dtype=np.float64)
-        self._check_params(alpha, beta)
+        _check_params(alpha, beta)
 
         n_events = len(event_decs)
         n_sources = len(source_decs)
