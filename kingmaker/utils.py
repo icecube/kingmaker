@@ -114,6 +114,14 @@ def sample_with_extension(
 
 
 @njit(cache=True)
+def _ra_half_width(dec: float, cutoff: float) -> float:
+    """Largest RA offset of any point within ``cutoff`` of a source at ``dec``."""
+    if cutoff >= np.pi / 2 - abs(dec):
+        return np.pi
+    return float(np.arcsin(np.sin(cutoff) / np.cos(dec)))
+
+
+@njit(cache=True)
 def _premask_events(
     ra_i: float,
     dec_i: float,
@@ -127,15 +135,14 @@ def _premask_events(
     A necessary but not sufficient condition for the event to be within
     `cutoff` of the source: it only rejects events outside a rectangular
     (dec, RA) box, so callers still need the exact haversine distance for
-    events that pass. `ra_span` is the source's precomputed max RA offset
-    at `cutoff`, from `min(cutoff / max(cos(src_dec), sin(cutoff)), pi)`.
+    events that pass. `ra_span` is the source's `_ra_half_width` at `cutoff`.
     """
     if abs(dec_i - src_dec) >= cutoff:
         return False
     ra_diff = abs(ra_i - src_ra)
     if ra_diff > np.pi:
         ra_diff = 2 * np.pi - ra_diff
-    return ra_diff < ra_span
+    return ra_diff <= ra_span
 
 
 @njit(cache=True)
@@ -190,7 +197,7 @@ def _pre_mask_and_distance(
     sin_src_dec = np.sin(src_dec)
     ra_span = np.empty(n_src)
     for j in range(n_src):
-        ra_span[j] = min(cutoff / max(abs(cos_src_dec[j]), np.sin(cutoff)), np.pi)
+        ra_span[j] = _ra_half_width(src_dec[j], cutoff)
 
     # First pass: count event-source pairs surviving the cheap box filter, so the
     # output arrays below can be allocated at exactly that size. This count is an
@@ -346,11 +353,7 @@ def _build_marginalized_grid(
 
     grid = np.zeros((n_dec, n_alpha, n_beta, n_delta_dec))
     for i in prange(n_dec):
-        # RA half-width of the cutoff circle around the source.
-        if angular_cutoff >= np.pi / 2 - abs(dec_true_grid[i]):
-            ra_max = np.pi
-        else:
-            ra_max = np.arcsin(np.sin(angular_cutoff) / np.cos(dec_true_grid[i]))
+        ra_max = _ra_half_width(dec_true_grid[i], angular_cutoff)
         ra_scale = alpha_grid[0] / 2 / np.cos(dec_true_grid[i])
         ra_grid = ra_scale * np.sinh(np.linspace(0.0, np.arcsinh(ra_max / ra_scale), n_ra_bins + 1))
         for j in range(n_alpha):

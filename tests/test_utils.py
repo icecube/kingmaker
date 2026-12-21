@@ -1,14 +1,17 @@
 """
 Unit tests for kingmaker.utils.
 
-Covers angular_distance, offset_position, sample_with_extension, and _bin_index.
+Covers angular_distance, _pre_mask_and_distance, offset_position, sample_with_extension,
+and _bin_index.
 """
 
 import numpy as np
+import pytest
 from numpy.testing import assert_allclose
 
 from kingmaker.utils import (
     _bin_index,
+    _pre_mask_and_distance,
     angular_distance,
     offset_position,
     sample_with_extension,
@@ -69,6 +72,26 @@ class TestAngularDistance:
         decs = rng.uniform(-np.pi / 2, np.pi / 2, 100)
         dists = angular_distance(ras[0], decs[0], ras, decs)
         assert np.all(dists <= np.pi + 1e-12)
+
+
+# ---------------------------------------------------------------------------
+# _pre_mask_and_distance
+# ---------------------------------------------------------------------------
+
+
+class TestPreMaskAndDistance:
+    @pytest.mark.parametrize(
+        "src_dec_deg, cutoff_deg", [(0, 100), (30, 60), (60, 30), (85, 10), (89, 5)]
+    )
+    def test_matches_brute_force(self, src_dec_deg, cutoff_deg):
+        rng = np.random.default_rng(0)
+        ra = rng.uniform(0, 2 * np.pi, 20_000)
+        dec = np.arcsin(rng.uniform(-1, 1, 20_000))
+        src_ra, src_dec = np.array([1.0]), np.radians([float(src_dec_deg)])
+        cutoff = np.radians(cutoff_deg)
+        rows, _, _ = _pre_mask_and_distance(ra, dec, src_ra, src_dec, cutoff)
+        expected = np.flatnonzero(angular_distance(src_ra[0], src_dec[0], ra, dec) < cutoff)
+        np.testing.assert_array_equal(rows, expected)
 
 
 # ---------------------------------------------------------------------------
