@@ -107,6 +107,23 @@ class TestKingPDFEval:
         val = king.pdf(np.radians(1.0), np.radians(1.0), 2.0)
         assert np.isfinite(val)
 
+    def test_integer_x_not_truncated(self):
+        king = KingPDF()
+        assert_allclose(king.pdf(0, 0.01, 2.0), king.pdf(0.0, 0.01, 2.0))
+        assert_allclose(king.cdf(np.array([0, 1]), 0.01, 2.0), king.cdf([0.0, 1.0], 0.01, 2.0))
+
+    def test_size_one_beyond_cutoff_returns_array(self):
+        king = KingPDF(angular_cutoff=0.1)
+        assert king.pdf(np.array([1.0]), 0.01, 2.0).shape == (1,)
+        assert king.cdf(np.array([1.0]), 0.01, 2.0).shape == (1,)
+
+    def test_invalid_params_raise_beyond_cutoff(self):
+        king = KingPDF(angular_cutoff=0.1)
+        with pytest.raises(ValueError):
+            king.pdf(1.0, -1.0, 2.0)
+        with pytest.raises(ValueError):
+            king.cdf(1.0, 0.01, 0.5)
+
     def test_broadcasting_alpha_array(self):
         """Evaluate PDF at one angle with multiple alpha values."""
         king = KingPDF()

@@ -1,4 +1,4 @@
-from typing import Any, cast
+from typing import Any
 
 import numpy as np
 import numpy.typing as npt
@@ -760,7 +760,7 @@ class KingPSFFitter:
         alpha = self.fit_alpha[param_idx]
         beta = self.fit_beta[param_idx]
         dpsi_fine = np.geomspace(1e-3 * alpha, hi.max(), 1000)
-        pdf_fit = cast(npt.NDArray[np.floating], self.king_pdf.pdf(dpsi_fine, alpha, beta))
+        pdf_fit = self.king_pdf.pdf(dpsi_fine, alpha, beta)
         ax.plot(np.degrees(dpsi_fine), pdf_fit, "-", linewidth=2, label="King Fit", color="blue")
 
         cdf_diff = self.king_pdf.cdf(hi, alpha, beta) - self.king_pdf.cdf(lo, alpha, beta)

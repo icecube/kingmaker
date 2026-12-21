@@ -96,7 +96,7 @@ class KingPDF:
         x: float | npt.NDArray[np.floating],
         alpha: float | npt.NDArray[np.floating],
         beta: float | npt.NDArray[np.floating],
-    ) -> float | npt.NDArray[np.floating]:
+    ) -> npt.NDArray[np.floating]:
         """
         Evaluate the normalized King PDF at given angular separation(s).
 
@@ -117,30 +117,16 @@ class KingPDF:
         ndarray
             Normalized PDF value(s) with units of probability/steradian.
         """
-        # Scalar-like: check if we can shortcut using the angular cutoff.
-        if (np.isscalar(x) and (x > self.angular_cutoff)) or (  # type: ignore[operator]
-            isinstance(x, np.ndarray) and x.size == 1 and float(x.flat[0]) > self.angular_cutoff
-        ):
-            return 0
-
         if np.any(alpha <= 0):
             raise ValueError("Received alpha <= 0. The King distribution is not defined here.")
         if np.any(beta <= 1):
             raise ValueError("Received beta <= 1. The King distribution is not defined here.")
 
-        # Broadcast
-        x, alpha, beta = np.broadcast_arrays(x, alpha, beta)
-
-        # And mask
-        normalized_pdf = np.zeros_like(x)
+        x, alpha, beta = np.broadcast_arrays(np.asarray(x, dtype=np.float64), alpha, beta)
+        normalized_pdf = np.zeros(x.shape)
         mask = x <= self.angular_cutoff
         x, alpha, beta = x[mask], alpha[mask], beta[mask]
-
-        # Nope. Do the calculations.
-        norm = self.norm(alpha, beta)
-        unnormalized_pdf = _unnormalized_pdf(x, alpha, beta)
-        normalized_pdf[mask] = norm * unnormalized_pdf
-
+        normalized_pdf[mask] = self.norm(alpha, beta) * _unnormalized_pdf(x, alpha, beta)
         return normalized_pdf
 
     def cdf(
@@ -148,7 +134,7 @@ class KingPDF:
         x: float | npt.NDArray[np.floating],
         alpha: float | npt.NDArray[np.floating],
         beta: float | npt.NDArray[np.floating],
-    ) -> float | npt.NDArray[np.floating]:
+    ) -> npt.NDArray[np.floating]:
         """
         Evaluate the normalized King CDF at given angular separation(s).
 
@@ -169,13 +155,6 @@ class KingPDF:
         ndarray
             Normalized CDF value(s) (cumulative probability).
         """
-        # Scalar-like: check if we can shortcut using the angular cutoff.
-        if np.isscalar(x):
-            if x > self.angular_cutoff:  # type: ignore[operator]
-                return 1
-        elif isinstance(x, np.ndarray) and x.size == 1 and float(x.flat[0]) > self.angular_cutoff:
-            return 1
-
         if np.any(alpha <= 0):
             raise ValueError(
                 "Received alpha <= 0. The King distribution is onlydefined for alpha > 0."
@@ -185,19 +164,11 @@ class KingPDF:
                 "Received beta <= 1. The King distribution is onlydefined for beta > 1."
             )
 
-        # Broadcast
-        x, alpha, beta = np.broadcast_arrays(x, alpha, beta)
-
-        # And mask
-        normalized_cdf = np.ones_like(x)
+        x, alpha, beta = np.broadcast_arrays(np.asarray(x, dtype=np.float64), alpha, beta)
+        normalized_cdf = np.ones(x.shape)
         mask = x <= self.angular_cutoff
         x, alpha, beta = x[mask], alpha[mask], beta[mask]
-
-        # Nope. Do the calculations.
-        norm = self.norm(alpha, beta)
-        unnormalized_cdf = _unnormalized_cdf(x, alpha, beta)
-        normalized_cdf[mask] = norm * unnormalized_cdf
-
+        normalized_cdf[mask] = self.norm(alpha, beta) * _unnormalized_cdf(x, alpha, beta)
         return normalized_cdf
 
     def sample(
