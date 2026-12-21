@@ -9,7 +9,7 @@ from scipy.sparse import csr_array
 from scipy.special import legendre_p_all, sph_harm_y_all
 
 from .distribution import _beta_bounds, _log10pi, _norm, _unnormalized_cdf, _unnormalized_pdf
-from .utils import _build_marginalized_grid, angular_distance
+from .utils import _build_marginalized_grid, _pre_mask_and_distance, angular_distance
 
 
 def _check_params(
@@ -221,12 +221,9 @@ class KingPDF:
         """
         Evaluate the King PDF for all (event, source) pairs and return a sparse matrix.
 
-        On the first call, identifies pairs within ``angular_cutoff`` via a
-        declination pre-filter and a full great-circle distance check, then
-        evaluates the King PDF for those pairs. On repeated calls with the same
-        event and source positions, pass the result of a previous call as
-        ``mask`` to skip the masking step entirely and go straight to vectorized
-        PDF evaluation using the cached sparsity pattern.
+        Pairs within ``angular_cutoff`` are found on the first call. Pass the
+        result of a previous call as ``mask`` to reuse them for the same event
+        and source positions.
 
         Parameters
         ----------
@@ -244,9 +241,9 @@ class KingPDF:
             Per-event King beta parameter.
         mask : csr_array, optional
             Sparse array whose nonzero structure encodes the valid
-            (event, source) pairs. When provided, the angular-distance loop
-            is skipped and only the indexed pairs are evaluated. Pass the
-            result of a previous :meth:`evaluate` call to reuse the geometry.
+            (event, source) pairs. When provided, only the indexed pairs are
+            evaluated. Pass the result of a previous :meth:`evaluate` call to
+            reuse the geometry.
 
         Returns
         -------
@@ -260,64 +257,21 @@ class KingPDF:
         alpha = np.asarray(alpha, dtype=np.float64)
         beta = np.asarray(beta, dtype=np.float64)
 
-        n_events = len(event_ras)
-        n_sources = len(source_ras)
-
         if mask is not None:
             rows, cols = mask.nonzero()
             psi = angular_distance(
-                source_ras[cols],
-                source_decs[cols],
-                event_ras[rows],
-                event_decs[rows],
+                source_ras[cols], source_decs[cols], event_ras[rows], event_decs[rows]
             )
-            vals = np.asarray(
-                self.pdf(psi, alpha[rows], beta[rows]),
-                dtype=np.float64,
-            )
-            nonzero = vals > 0.0
-            return csr_array(
-                (vals[nonzero], (rows[nonzero], cols[nonzero])),
-                shape=(n_events, n_sources),
-                dtype=np.float64,
+        else:
+            rows, cols, psi = _pre_mask_and_distance(
+                event_ras, event_decs, source_ras, source_decs, self.angular_cutoff
             )
 
-        row_chunks, col_chunks, val_chunks = [], [], []
-        for source_index, (src_ra, src_dec) in enumerate(zip(source_ras, source_decs)):
-            dec_mask = np.abs(event_decs - src_dec) <= self.angular_cutoff
-            candidate_indices = np.flatnonzero(dec_mask)
-            if len(candidate_indices) == 0:
-                continue
-
-            psi = angular_distance(
-                src_ra,
-                src_dec,
-                event_ras[candidate_indices],
-                event_decs[candidate_indices],
-            )
-            within_cutoff = psi <= self.angular_cutoff
-            event_indices = candidate_indices[within_cutoff]
-            if len(event_indices) == 0:
-                continue
-
-            vals = np.asarray(
-                self.pdf(psi[within_cutoff], alpha[event_indices], beta[event_indices]),
-                dtype=np.float64,
-            )
-            nonzero = vals > 0.0
-            row_chunks.append(event_indices[nonzero])
-            col_chunks.append(np.full(int(nonzero.sum()), source_index, dtype=np.intp))
-            val_chunks.append(vals[nonzero])
-
-        if not row_chunks:
-            return csr_array((n_events, n_sources), dtype=np.float64)
-
+        vals = self.pdf(psi, alpha[rows], beta[rows])
+        nonzero = vals > 0.0
         return csr_array(
-            (
-                np.concatenate(val_chunks),
-                (np.concatenate(row_chunks), np.concatenate(col_chunks)),
-            ),
-            shape=(n_events, n_sources),
+            (vals[nonzero], (rows[nonzero], cols[nonzero])),
+            shape=(len(event_ras), len(source_ras)),
             dtype=np.float64,
         )
 
