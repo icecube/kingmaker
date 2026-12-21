@@ -4,6 +4,10 @@ from numba import float32, float64, njit, vectorize
 
 _log10pi: float = np.log10(np.pi)
 
+# KingPSFFitter parameter bounds.
+_alpha_min: float = 1e-4
+_beta_bounds: tuple[float, float] = (1.01, 1000.0)
+
 
 @vectorize(
     [float32(float32, float32, float32), float64(float64, float64, float64)],

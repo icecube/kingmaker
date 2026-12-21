@@ -5,7 +5,7 @@ import numpy.typing as npt
 from scipy.optimize import brentq, minimize
 from tqdm import tqdm
 
-from .distribution import _cdf_and_gradient
+from .distribution import _alpha_min, _beta_bounds, _cdf_and_gradient
 from .pdf import KingPDF
 from .utils import _bin_index, angular_distance, offset_position
 
@@ -124,6 +124,7 @@ class KingPSFFitter:
             np.atleast_1d(spectral_indices) if spectral_indices is not None else np.array([2.0])
         )
         self.angular_cutoff = angular_cutoff
+        self._alpha_bounds = (np.nextafter(_alpha_min, np.pi), np.nextafter(angular_cutoff, 0))
 
         self.extension_grid = np.atleast_1d(
             np.asarray(extension_grid if extension_grid is not None else [0.0], dtype=np.float64)
@@ -484,7 +485,7 @@ class KingPSFFitter:
         def residual(alpha, median, beta):
             return float(self.king_pdf.cdf(median, alpha, beta)) - 0.5
 
-        lo, hi = np.nextafter(1e-4, np.pi), np.nextafter(self.angular_cutoff, 0)
+        lo, hi = self._alpha_bounds
         n_filled = 0
         for ext_gamma in np.ndindex(*self.fit_alpha.shape[:2]):
             fitted = self.fit_quality[ext_gamma] > 0
@@ -571,7 +572,6 @@ class KingPSFFitter:
         # phase space parameter while we're here. We'll need
         # it in order to store the histograms as PDFs later.
         dpsi_bins = self._get_percentile_bins(self.dpsi_nbins, masked_dpsi, masked_weights)
-        dpsi_bins = np.unique(dpsi_bins)
         delta = -2 * np.pi * np.diff(np.cos(dpsi_bins))
         self.dpsi_bins[param_idx][: len(dpsi_bins)] = dpsi_bins
 
@@ -588,10 +588,7 @@ class KingPSFFitter:
         cdf_hist = np.cumsum(hist)
         n_eff = 1.0 / np.sum(masked_weights**2)
 
-        bounds = [
-            (np.nextafter(1e-4, np.pi), np.nextafter(self.angular_cutoff, 0)),
-            (1.01, 1000),
-        ]
+        bounds = [self._alpha_bounds, _beta_bounds]
 
         def fit(alpha0, beta0):
             return minimize(

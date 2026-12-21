@@ -6,70 +6,6 @@ from .distribution import _unnormalized_pdf
 
 
 @njit(cache=True)
-def _interp1d(x: float, xlow: float, xhigh: float, ylow: float, yhigh: float) -> float:
-    """
-    Perform 1D linear interpolation.
-
-    Parameters
-    ----------
-    x : float
-        Point at which to interpolate.
-    xlow : float
-        Lower x-coordinate of the interval.
-    xhigh : float
-        Upper x-coordinate of the interval.
-    ylow : float
-        Function value at xlow.
-    yhigh : float
-        Function value at xhigh.
-
-    Returns
-    -------
-    float
-        Linearly interpolated value at x.
-    """
-    return ylow + (yhigh - ylow) / (xhigh - xlow) * (x - xlow)
-
-
-@njit(cache=True)
-def _interp1d_order2(
-    x: float, xlow: float, xnearest: float, xhigh: float, ylow: float, ynearest: float, yhigh: float
-) -> float:
-    """
-    Perform 1D order-2 interpolation.
-
-    Parameters
-    ----------
-    x : float
-        Point at which to interpolate.
-    xlow : float
-        Lower x-coordinate of the interval.
-    xnearest : float
-        Nearest x-coordinate of the interval
-    xhigh : float
-        Upper x-coordinate of the interval.
-    ylow : float
-        Function value at xlow.
-    ynearest : float
-        Function value at xnearest.
-    yhigh : float
-        Function value at xhigh.
-
-    Returns
-    -------
-    float
-        Order-2 interpolated value at x.
-    """
-    # np.linalg.solve solves Ax = B. We'll use that
-    # to get the coefficients in y = a x**2 + b * x + c.
-    A = np.array([[xlow**2, xnearest**2, xhigh**2], [xlow, xnearest, xhigh], [1, 1, 1]])
-    B = np.array([ylow, ynearest, yhigh])
-    coeffs = np.linalg.solve(A, B)
-
-    return np.dot(coeffs, np.array([x**2, x, 1]))
-
-
-@njit(cache=True)
 def angular_distance(
     src_ra: float | npt.NDArray[np.floating],
     src_dec: float | npt.NDArray[np.floating],
@@ -429,36 +365,3 @@ def _build_marginalized_grid(
                     ra_grid,
                 )
     return grid
-
-
-@njit(cache=True)
-def meshgrid2d(
-    a: npt.NDArray[np.floating], b: npt.NDArray[np.floating]
-) -> tuple[npt.NDArray[np.floating], npt.NDArray[np.floating]]:
-    """
-    Create a 2D meshgrid from 1D coordinate arrays, compatible with numba JIT compilation.
-
-    Returns transposed grids in matrix indexing ('ij') convention.
-
-    Parameters
-    ----------
-    a : ndarray
-        1D array of coordinates for first dimension.
-    b : ndarray
-        1D array of coordinates for second dimension.
-
-    Returns
-    -------
-    grid_a : ndarray
-        2D grid of 'a' values with shape (len(b), len(a)).
-    grid_b : ndarray
-        2D grid of 'b' values with shape (len(b), len(a)).
-    """
-    output_a = np.empty((len(a), len(b)), dtype=a.dtype)
-    output_b = np.empty((len(a), len(b)), dtype=b.dtype)
-
-    for i in range(len(a)):
-        output_a[i, :] = a[i]
-    for j in range(len(b)):
-        output_b[:, j] = b[j]
-    return output_a.T, output_b.T

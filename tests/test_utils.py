@@ -1,7 +1,7 @@
 """
 Unit tests for kingmaker.utils.
 
-Covers angular_distance, meshgrid2d, offset_position, sample_with_extension, and _bin_index.
+Covers angular_distance, offset_position, sample_with_extension, and _bin_index.
 """
 
 import numpy as np
@@ -10,7 +10,6 @@ from numpy.testing import assert_allclose
 from kingmaker.utils import (
     _bin_index,
     angular_distance,
-    meshgrid2d,
     offset_position,
     sample_with_extension,
 )
@@ -70,53 +69,6 @@ class TestAngularDistance:
         decs = rng.uniform(-np.pi / 2, np.pi / 2, 100)
         dists = angular_distance(ras[0], decs[0], ras, decs)
         assert np.all(dists <= np.pi + 1e-12)
-
-
-# ---------------------------------------------------------------------------
-# meshgrid2d
-# ---------------------------------------------------------------------------
-
-
-class TestMeshgrid2d:
-    def test_output_shape(self):
-        a = np.array([1.0, 2.0, 3.0])
-        b = np.array([4.0, 5.0])
-        ga, gb = meshgrid2d(a, b)
-        assert ga.shape == (len(b), len(a))
-        assert gb.shape == (len(b), len(a))
-
-    def test_a_values_constant_along_rows(self):
-        """Each row of ga should contain the same a value."""
-        a = np.array([1.0, 2.0, 3.0])
-        b = np.array([10.0, 20.0, 30.0, 40.0])
-        ga, _ = meshgrid2d(a, b)
-        for row in ga:
-            assert_allclose(row, a)
-
-    def test_b_values_constant_along_columns(self):
-        """Each column of gb should contain the same b value."""
-        a = np.array([1.0, 2.0, 3.0])
-        b = np.array([10.0, 20.0, 30.0, 40.0])
-        _, gb = meshgrid2d(a, b)
-        for col in gb.T:
-            assert_allclose(col, b)
-
-    def test_matches_numpy_meshgrid(self):
-        """Result should equal np.meshgrid(a, b) in 'xy' indexing."""
-        a = np.linspace(0, 1, 4)
-        b = np.linspace(0, 2, 5)
-        ga, gb = meshgrid2d(a, b)
-        np_a, np_b = np.meshgrid(a, b)
-        assert_allclose(ga, np_a)
-        assert_allclose(gb, np_b)
-
-    def test_dtype_preserved(self):
-        """Output dtype should match input dtype."""
-        a = np.array([1.0, 2.0], dtype=np.float32)
-        b = np.array([3.0, 4.0, 5.0], dtype=np.float32)
-        ga, gb = meshgrid2d(a, b)
-        assert ga.dtype == np.float32
-        assert gb.dtype == np.float32
 
 
 # ---------------------------------------------------------------------------

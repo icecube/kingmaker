@@ -8,7 +8,7 @@ from scipy.interpolate import interpn
 from scipy.sparse import csr_array
 from scipy.special import legendre_p_all, sph_harm_y_all
 
-from .distribution import _log10pi, _norm, _unnormalized_cdf, _unnormalized_pdf
+from .distribution import _beta_bounds, _log10pi, _norm, _unnormalized_cdf, _unnormalized_pdf
 from .utils import _build_marginalized_grid, angular_distance
 
 
@@ -423,7 +423,7 @@ class MarginalizedKingPDF:
         )
         self._points_beta = np.sort(
             np.asarray(
-                points_beta if points_beta is not None else np.geomspace(1.01, 1000, 60),
+                points_beta if points_beta is not None else np.geomspace(*_beta_bounds, 60),
                 dtype=np.float64,
             )
         )

@@ -12,7 +12,7 @@ import numpy as np
 import pytest
 
 from kingmaker.pdf import KingPDF
-from kingmaker.utils import _interp1d, angular_distance
+from kingmaker.utils import angular_distance
 from kingmaker.wrapper import KingSpatialLikelihood, _nearest_index
 
 SPECTRAL_INDICES = np.array([1.0, 2.0, 3.0])
@@ -150,7 +150,7 @@ class TestEvaluatePdfInterpolatedGamma:
         low = likelihood.evaluate_pdf(events, gamma=1.0).toarray().ravel()
         high = likelihood.evaluate_pdf(events, gamma=2.0).toarray().ravel()
 
-        expected = _interp1d(gamma, 1.0, 2.0, low, high)
+        expected = 0.5 * (low + high)
         np.testing.assert_allclose(result, expected, rtol=1e-10)
 
 
@@ -245,14 +245,6 @@ class TestGetAlphaBetaGammaExact:
 
 
 class TestGetAlphaBetaGammaInterpolation:
-    """Regression test locking in the get_alpha_beta_gamma interpolation fix.
-
-    Before the fix, this raises TypeError (missing the `gamma` argument to
-    _interp1d) -- this is dead code on the set_events hot path (which only
-    ever calls with an exact-matching gamma) but is part of the public,
-    documented API for direct callers.
-    """
-
     def test_interpolated_gamma(self, likelihood):
         rng = np.random.default_rng(3)
         events = _make_events(10, rng)
@@ -262,10 +254,38 @@ class TestGetAlphaBetaGammaInterpolation:
         gamma = 1.5  # between index 0 (gamma=1.0) and index 1 (gamma=2.0)
         alpha, beta = likelihood.get_alpha_beta_gamma(gamma, alpha=all_alpha, beta=all_beta)
 
-        expected_alpha = _interp1d(gamma, 1.0, 2.0, all_alpha[0], all_alpha[1])
-        expected_beta = _interp1d(gamma, 1.0, 2.0, all_beta[0], all_beta[1])
-        np.testing.assert_allclose(alpha, expected_alpha, rtol=1e-10)
-        np.testing.assert_allclose(beta, expected_beta, rtol=1e-10)
+        np.testing.assert_allclose(alpha, 0.5 * (all_alpha[0] + all_alpha[1]), rtol=1e-10)
+        np.testing.assert_allclose(beta, 0.5 * (all_beta[0] + all_beta[1]), rtol=1e-10)
+
+
+class TestGammaRange:
+    @pytest.mark.parametrize("gamma", [0.5, 3.5])
+    def test_outside_spectral_indices_raises(self, likelihood, gamma):
+        events = _make_events(5, np.random.default_rng(4))
+        likelihood.set_events(events, source_ras=np.array([0.0]), source_decs=np.array([0.0]))
+        with pytest.raises(ValueError, match="outside"):
+            likelihood.evaluate_pdf(events, gamma=gamma)
+        with pytest.raises(ValueError, match="outside"):
+            likelihood.get_alpha_beta_gamma(gamma, events)
+
+    def test_single_spectral_index(self, tmp_path):
+        cache_path = tmp_path / "single_gamma.npz"
+        np.savez(
+            cache_path,
+            parametrization_bins=np.array({"aux": BIN_EDGES}, dtype=object),
+            alpha=ALPHA_VALUES[:, :1],
+            beta=BETA_VALUES[:, :1],
+            extension_grid=EXTENSION_GRID,
+        )
+        likelihood = KingSpatialLikelihood(
+            signal_events=np.empty(0),
+            parametrization_bins={"aux": 3},
+            spectral_indices=[2.0],
+            cache_name=str(cache_path),
+        )
+        events = _make_events(5, np.random.default_rng(5))
+        likelihood.set_events(events, source_ras=np.array([0.0]), source_decs=np.array([0.0]))
+        assert likelihood.evaluate_pdf(events, gamma=2.0).nnz > 0
 
 
 class TestSetEventsNoOp:
