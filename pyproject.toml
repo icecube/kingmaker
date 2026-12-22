@@ -36,7 +36,7 @@ docs = [
 
 [project.urls]
 Documentation = "https://kingmaker.readthedocs.io/en/latest/"
-Source = "https://github.com/mjlarson/kingmaker/"
+Source = "https://github.com/icecube/kingmaker/"
 
 [tool.setuptools]
 packages=['kingmaker']

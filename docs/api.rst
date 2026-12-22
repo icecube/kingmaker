@@ -9,6 +9,7 @@ PDF Classes
    :nosignatures:
 
    kingmaker.pdf.KingPDF
+   kingmaker.pdf.MarginalizedKingPDF
    kingmaker.pdf.TemplateSmearedKingPDF
 
 Fitting

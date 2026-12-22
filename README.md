@@ -1,7 +1,7 @@
 # kingmaker
 
-![Tests](https://github.com/USERNAME/kingmaker/actions/workflows/tests.yml/badge.svg)
-[![codecov](https://codecov.io/gh/USERNAME/kingmaker/branch/main/graph/badge.svg)](https://codecov.io/gh/USERNAME/kingmaker)
+![Tests](https://github.com/icecube/kingmaker/actions/workflows/ci.yml/badge.svg)
+[![codecov](https://codecov.io/gh/icecube/kingmaker/branch/main/graph/badge.svg)](https://codecov.io/gh/icecube/kingmaker)
 ![Python](https://img.shields.io/badge/python-3.12%2B-blue)
 
 A Python library for working with King/Moffat distributions for modeling point spread functions (PSFs) in high-energy astrophysics.
@@ -46,7 +46,7 @@ This package implements the King/Moffat distribution on a sphere. The current im
 Install directly from the repository:
 
 ```bash
-git clone git@github.com/mjlarson/kingmaker.git
+git clone git@github.com:icecube/kingmaker.git
 pip install ./kingmaker
 ```
 

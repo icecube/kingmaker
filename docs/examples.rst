@@ -74,7 +74,7 @@ scrambling, for a source at a given true declination.
   constructor): control the source positions and interpolation grid for the
   RA-averaged PDF. See :doc:`signal_subtraction` for details.
 
-`basic_demo.ipynb <https://github.com/mjlarson/kingmaker/blob/main/examples/basic_demo.ipynb>`_
+`basic_demo.ipynb <https://github.com/icecube/kingmaker/blob/main/examples/basic_demo.ipynb>`_
     Parameter effects, normalization checks, and sampling/evaluation speed
     benchmarks.
 
@@ -165,7 +165,7 @@ bin.
   fitted alpha/beta grid, used later for interpolation over spectral index
   (see :class:`~kingmaker.wrapper.KingSpatialLikelihood` below).
 
-`fitting_demo.ipynb <https://github.com/mjlarson/kingmaker/blob/main/examples/fitting_demo.ipynb>`_
+`fitting_demo.ipynb <https://github.com/icecube/kingmaker/blob/main/examples/fitting_demo.ipynb>`_
     Fitting as a function of energy and declination, with diagnostic plots.
 
 .. _point-source-likelihood:
@@ -251,7 +251,7 @@ above:
   with identical events/sources is a cheap no-op, so it is safe to call once
   per trial unconditionally.
 
-`likelihood_demo.ipynb <https://github.com/mjlarson/kingmaker/blob/main/examples/likelihood_demo.ipynb>`_
+`likelihood_demo.ipynb <https://github.com/icecube/kingmaker/blob/main/examples/likelihood_demo.ipynb>`_
     Full walkthrough including event setup and spectral-index interpolation.
 
 .. _template-smearing:
@@ -310,6 +310,6 @@ spherical-harmonic expansion, avoiding a per-event real-space convolution.
   Increase density here if using ``"linear"`` interpolation and seeing
   visible discretization.
 
-`template_demo.ipynb <https://github.com/mjlarson/kingmaker/blob/main/examples/template_demo.ipynb>`_
+`template_demo.ipynb <https://github.com/icecube/kingmaker/blob/main/examples/template_demo.ipynb>`_
     Convolution of a Fermi-LAT diffuse template with the King PSF, including
     performance benchmarks against healpy's Gaussian smoothing.

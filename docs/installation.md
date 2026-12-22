@@ -12,7 +12,7 @@
 ## From source
 
 ```bash
-git clone https://github.com/mjlarson/kingmaker.git
+git clone https://github.com/icecube/kingmaker.git
 pip install ./kingmaker
 ```
 
