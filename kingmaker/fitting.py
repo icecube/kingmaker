@@ -490,7 +490,8 @@ class KingPSFFitter:
         Parameters
         ----------
         dpsi_median : ndarray
-            Weighted median dpsi per bin, NaN for bins without events.
+            Weighted median dpsi per bin, NaN for bins without events or without
+            a positive, finite total weight.
 
         Returns
         -------

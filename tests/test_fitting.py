@@ -476,6 +476,19 @@ class TestKingPSFFitterExtensionGrid:
         assert beta == fitter.fit_beta[0, 0, 0]
         assert_allclose(fitter.king_pdf.cdf(np.sort(dpsi)[24], alpha, beta), 0.5)
 
+    def test_zero_weight_unfit_bin_keeps_fallback(self):
+        rng = np.random.default_rng(RNG_SEED)
+        aux = np.r_[np.zeros(3000), np.ones(50)]
+        events = _make_events(3050, np.radians(1.0), 2.5, "aux", aux, rng)
+        events = append_fields(events, ["ow", "trueE"], [1.0 - aux, np.ones(3050)], usemask=False)
+        fitter = KingPSFFitter(
+            events, parametrization_bins={"aux": [-0.5, 0.5, 1.5]}, minimum_counts=100
+        )
+        fitter.fit_all_bins(verbose=False)
+        assert fitter.fit_quality[0, 0, 0] > 0
+        assert fitter.fit_alpha[0, 0, 1] == fitter._alpha_guess
+        assert fitter.fit_beta[0, 0, 1] == 2.25
+
     def test_extension_fit_independent_of_grid(self):
         rng = np.random.default_rng(RNG_SEED)
         events = _make_events(5000, np.radians(1.0), 2.5, "aux", np.zeros(5000), rng)
