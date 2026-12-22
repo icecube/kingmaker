@@ -327,9 +327,7 @@ class MarginalizedKingPDF:
         self.king = KingPDF(angular_cutoff=angular_cutoff)
         self.angular_cutoff = angular_cutoff
 
-        self.source_declination = np.sort(
-            np.atleast_1d(np.asarray(source_declination, dtype=np.float64))
-        )
+        self.source_declination = np.unique(np.asarray(source_declination, dtype=np.float64))
 
         self._points_alpha = np.sort(
             np.asarray(
@@ -437,6 +435,12 @@ class MarginalizedKingPDF:
             ),
         )
 
+    def _check_source_decs(self, source_decs: npt.NDArray[np.floating]) -> None:
+        """Raise ValueError if any of ``source_decs`` is not in ``source_declination``."""
+        missing = source_decs[~np.isin(source_decs, self.source_declination)]
+        if missing.size:
+            raise ValueError(f"Source declinations {missing} are not in source_declination.")
+
     def pdf(
         self,
         x: float | npt.NDArray[np.floating],
@@ -462,13 +466,19 @@ class MarginalizedKingPDF:
         beta : float or ndarray, shape (n_events,)
             Per-event King beta parameter.
         source_dec : float
-            True source declination in radians.
+            Source declination in radians; one of ``source_declination``.
 
         Returns
         -------
         ndarray, shape (n_events,)
             RA-averaged PDF values in sr⁻¹. Zero for events farther than
             ``angular_cutoff`` from ``source_dec`` in declination.
+
+        Raises
+        ------
+        ValueError
+            If ``source_dec`` is not in ``source_declination``, or alpha or
+            beta is outside the King domain.
         """
         x, alpha, beta = np.broadcast_arrays(
             np.asarray(x, dtype=np.float64),
@@ -479,6 +489,7 @@ class MarginalizedKingPDF:
         alpha = np.atleast_1d(alpha)
         beta = np.atleast_1d(beta)
         _check_params(alpha, beta)
+        self._check_source_decs(np.atleast_1d(source_dec))
 
         signed_delta_dec = x - float(source_dec)
         within = np.abs(signed_delta_dec) <= self.angular_cutoff
@@ -521,7 +532,7 @@ class MarginalizedKingPDF:
         Parameters
         ----------
         source_decs : ndarray, shape (n_sources,)
-            True source declination(s) in radians.
+            Source declinations in radians, each in ``source_declination``.
         event_decs : ndarray, shape (n_events,)
             Reconstructed event declination(s) in radians.
         alpha : ndarray, shape (n_events,)
@@ -539,12 +550,19 @@ class MarginalizedKingPDF:
         csr_array, shape (n_events, n_sources)
             Sparse array of RA-averaged PDF values (sr⁻¹), indexed
             ``[event_index, source_index]``.
+
+        Raises
+        ------
+        ValueError
+            If any of ``source_decs`` is not in ``source_declination``, or
+            alpha or beta is outside the King domain.
         """
         source_decs = np.atleast_1d(np.asarray(source_decs, dtype=np.float64))
         event_decs = np.asarray(event_decs, dtype=np.float64)
         alpha = np.asarray(alpha, dtype=np.float64)
         beta = np.asarray(beta, dtype=np.float64)
         _check_params(alpha, beta)
+        self._check_source_decs(source_decs)
 
         n_events = len(event_decs)
         n_sources = len(source_decs)

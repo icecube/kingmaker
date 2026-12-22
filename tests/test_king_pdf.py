@@ -383,6 +383,16 @@ class TestMarginalizedKingPDFInit:
         )
         assert np.all(np.diff(mkpdf.source_declination) >= 0)
 
+    def test_duplicate_source_declinations_dropped(self):
+        mkpdf = MarginalizedKingPDF(
+            source_declination=np.radians([10.0, 10.0]),
+            angular_cutoff=np.radians(10.0),
+            points_alpha=np.radians([1.0, 2.0]),
+            points_beta=np.array([2.0, 3.0]),
+        )
+        assert mkpdf._grid.shape[0] == 1
+        assert mkpdf.pdf(np.radians([10.0]), np.radians(1.0), 2.0, np.radians(10.0))[0] > 0
+
     def test_custom_grid_sizes_respected(self):
         mkpdf = MarginalizedKingPDF(
             source_declination=np.radians([0.0]),
@@ -597,3 +607,11 @@ class TestMarginalizedKingPDFClamping:
                 narrow_mkpdf.pdf(x, alpha, beta, 0.0)
             with pytest.raises(ValueError):
                 narrow_mkpdf.evaluate(np.array([0.0]), x, np.full(2, alpha), np.full(2, beta))
+
+    def test_untabulated_source_dec_raises(self, narrow_mkpdf):
+        x = np.radians([0.0, 1.0])
+        alpha, beta = np.full(2, np.radians(1.5)), np.full(2, 2.5)
+        with pytest.raises(ValueError, match="source_declination"):
+            narrow_mkpdf.pdf(x, alpha, beta, np.radians(1.0))
+        with pytest.raises(ValueError, match="source_declination"):
+            narrow_mkpdf.evaluate(np.array([0.0, np.radians(1.0)]), x, alpha, beta)
