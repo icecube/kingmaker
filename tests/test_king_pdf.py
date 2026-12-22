@@ -325,6 +325,18 @@ class TestKingPDFEvaluate:
         second = king.evaluate(src_ras, src_decs, ev_ras, ev_decs, alpha, beta, mask=first)
         assert_allclose(first.toarray(), second.toarray(), rtol=1e-12)
 
+    def test_mask_keeps_zero_valued_pairs(self, king):
+        src = np.array([0.0])
+        ev_ras, ev_decs = np.zeros(2), np.radians([0.0, 5.0])
+        first = king.evaluate(
+            src, src, ev_ras, ev_decs, np.radians([0.05, 0.05]), np.full(2, 1000.0)
+        )
+        assert first.nnz == 2 and first[1, 0] == 0
+        second = king.evaluate(
+            src, src, ev_ras, ev_decs, np.radians([5.0, 5.0]), np.full(2, 2.0), mask=first
+        )
+        assert second[1, 0] > 0
+
 
 # ---------------------------------------------------------------------------
 # MarginalizedKingPDF
@@ -550,6 +562,19 @@ class TestMarginalizedKingPDFEvaluate:
         first = mkpdf.evaluate(source_decs, event_decs, alpha, beta)
         second = mkpdf.evaluate(source_decs, event_decs, alpha, beta, mask=first)
         assert_allclose(first.toarray(), second.toarray(), rtol=1e-12)
+
+    def test_mask_keeps_zero_valued_pairs(self):
+        mkpdf = MarginalizedKingPDF(
+            source_declination=[0.0],
+            angular_cutoff=np.radians(10.0),
+            points_alpha=np.radians([0.05, 5.0]),
+            points_beta=np.array([2.0, 1000.0]),
+        )
+        src, ev_decs = np.array([0.0]), np.radians([0.0, 5.0])
+        first = mkpdf.evaluate(src, ev_decs, np.radians([0.05, 0.05]), np.full(2, 1000.0))
+        assert first.nnz == 2 and first[1, 0] == 0
+        second = mkpdf.evaluate(src, ev_decs, np.radians([5.0, 5.0]), np.full(2, 2.0), mask=first)
+        assert second[1, 0] > 0
 
 
 @pytest.fixture(scope="module")

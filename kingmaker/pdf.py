@@ -240,15 +240,15 @@ class KingPDF:
         beta : ndarray, shape (n_events,)
             Per-event King beta parameter.
         mask : csr_array, optional
-            Sparse array whose nonzero structure encodes the valid
-            (event, source) pairs. When provided, only the indexed pairs are
-            evaluated. Pass the result of a previous :meth:`evaluate` call to
+            Sparse array whose stored entries are the (event, source) pairs to
+            evaluate. Pass the result of a previous :meth:`evaluate` call to
             reuse the geometry.
 
         Returns
         -------
         csr_array, shape (n_events, n_sources)
             Sparse array of PDF values, indexed ``[event_index, source_index]``.
+            Stores every pair within ``angular_cutoff``, zeros included.
         """
         source_ras = np.atleast_1d(np.asarray(source_ras, dtype=np.float64))
         source_decs = np.atleast_1d(np.asarray(source_decs, dtype=np.float64))
@@ -258,7 +258,8 @@ class KingPDF:
         beta = np.asarray(beta, dtype=np.float64)
 
         if mask is not None:
-            rows, cols = mask.nonzero()
+            coo = mask.tocoo()
+            rows, cols = coo.row, coo.col
             psi = angular_distance(
                 source_ras[cols], source_decs[cols], event_ras[rows], event_decs[rows]
             )
@@ -268,9 +269,8 @@ class KingPDF:
             )
 
         vals = self.pdf(psi, alpha[rows], beta[rows])
-        nonzero = vals > 0.0
         return csr_array(
-            (vals[nonzero], (rows[nonzero], cols[nonzero])),
+            (vals, (rows, cols)),
             shape=(len(event_ras), len(source_ras)),
             dtype=np.float64,
         )
@@ -285,8 +285,8 @@ class MarginalizedKingPDF:
     construction and evaluates it via trilinear interpolation at runtime.
 
     :meth:`evaluate` returns a :class:`scipy.sparse.csr_array` of shape
-    ``(n_events, n_sources)`` whose nonzero entries are the RA-averaged PDF
-    values for event–source pairs within ``angular_cutoff`` of each other.
+    ``(n_events, n_sources)`` whose stored entries are the RA-averaged PDF
+    values for event–source pairs within ``angular_cutoff`` in declination.
     A :class:`~kingmaker.pdf.KingPDF` instance is accessible via :attr:`king`
     for sampling, CDF evaluation, and similar point-source operations.
     Valid alpha and beta outside the grid are clamped to its edges with a
@@ -552,16 +552,16 @@ class MarginalizedKingPDF:
         beta : ndarray, shape (n_events,)
             Per-event King beta parameter.
         mask : csr_array, optional
-            Sparse array whose nonzero structure encodes the valid
-            (event, source) pairs. When provided, the masking loop is skipped
-            and only the indexed pairs are evaluated. Pass the result of a
-            previous :meth:`evaluate` call to reuse the geometry.
+            Sparse array whose stored entries are the (event, source) pairs to
+            evaluate; skips the masking loop. Pass the result of a previous
+            :meth:`evaluate` call to reuse the geometry.
 
         Returns
         -------
         csr_array, shape (n_events, n_sources)
             Sparse array of RA-averaged PDF values (sr⁻¹), indexed
-            ``[event_index, source_index]``.
+            ``[event_index, source_index]``. Stores every pair within
+            ``angular_cutoff`` in declination, zeros included.
 
         Raises
         ------
@@ -580,36 +580,21 @@ class MarginalizedKingPDF:
         n_sources = len(source_decs)
 
         if mask is not None:
-            rows, cols = mask.nonzero()
-            values = self._interpolate(
-                source_rows[cols], alpha[rows], beta[rows], event_decs[rows] - source_decs[cols]
-            )
-            return csr_array(
-                (values, (rows, cols)),
-                shape=(n_events, n_sources),
-                dtype=np.float64,
-            )
+            coo = mask.tocoo()
+            rows, cols = coo.row, coo.col
+        else:
+            in_band = [
+                np.flatnonzero(np.abs(event_decs - source_dec) <= self.angular_cutoff)
+                for source_dec in source_decs
+            ]
+            rows = np.concatenate([np.empty(0, dtype=np.intp), *in_band])
+            cols = np.repeat(np.arange(n_sources), [len(r) for r in in_band])
 
-        row_chunks, col_chunks = [], []
-        for source_index, source_dec in enumerate(source_decs):
-            event_indices = np.flatnonzero(np.abs(event_decs - source_dec) <= self.angular_cutoff)
-            if len(event_indices) == 0:
-                continue
-            row_chunks.append(event_indices)
-            col_chunks.append(np.full(len(event_indices), source_index, dtype=np.intp))
-
-        if not row_chunks:
-            return csr_array((n_events, n_sources), dtype=np.float64)
-
-        rows = np.concatenate(row_chunks)
-        cols = np.concatenate(col_chunks)
         values = self._interpolate(
             source_rows[cols], alpha[rows], beta[rows], event_decs[rows] - source_decs[cols]
         )
-
-        nonzero = values > 0.0
         return csr_array(
-            (values[nonzero], (rows[nonzero], cols[nonzero])),
+            (values, (rows, cols)),
             shape=(n_events, n_sources),
             dtype=np.float64,
         )

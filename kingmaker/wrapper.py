@@ -624,9 +624,8 @@ class KingSpatialLikelihood:
         Returns
         -------
         csr_array, shape (n_events, n_sources)
-            Sparse marginalized PDF matrix. Zero entries correspond to
-            (event, source) pairs separated by more than the marginalization
-            angular cutoff.
+            Sparse marginalized PDF matrix. Pairs beyond the marginalization
+            angular cutoff are not stored.
 
         Raises
         ------
