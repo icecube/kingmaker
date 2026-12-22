@@ -56,8 +56,12 @@ Core dependencies:
 - `numpy` - Array operations
 - `scipy` - Optimization and interpolation
 - `numba` - JIT compilation for performance
-- `matplotlib` - Plotting and visualization used in example scripts
 - `healpy` - Spherical harmonic operations
+- `tqdm` - Fit progress bars
+
+Optional:
+- `matplotlib` - `KingPSFFitter.plot_fit` and the example notebooks; install with
+  `pip install "./kingmaker[plot]"`
 
 ## Usage
 

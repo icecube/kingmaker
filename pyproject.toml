@@ -11,14 +11,15 @@ dependencies = [
     'numpy>2',
     'scipy>1.15',
     'numba',
-    'matplotlib',
     'healpy',
     'tqdm',
 ]
 dynamic = ["version"]
 
 [project.optional-dependencies]
+plot = ["matplotlib"]
 dev = [
+  "matplotlib",
   "pre-commit",
   "ruff==0.16.10",
   "mypy",

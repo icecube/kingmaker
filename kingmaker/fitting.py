@@ -719,8 +719,7 @@ class KingPSFFitter:
 
         Notes
         -----
-        Requires matplotlib (not imported by default). This method will raise
-        ImportError if matplotlib is not available.
+        Requires matplotlib (the ``plot`` extra); raises ImportError without it.
         """
         import matplotlib.pyplot as plt
 
