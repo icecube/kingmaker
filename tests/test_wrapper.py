@@ -324,6 +324,17 @@ class TestGammaRange:
             )
 
 
+class TestAngularCutoffValidation:
+    def test_invalid_cutoff_raises_before_fitting(self, tmp_path):
+        with pytest.raises(ValueError, match="angular_cutoff"):
+            KingSpatialLikelihood(
+                signal_events=np.empty(0),
+                parametrization_bins={"aux": 3},
+                angular_cutoff=2 * np.pi,
+                cache_name=str(tmp_path / "unused.npz"),
+            )
+
+
 class TestCacheValidation:
     def _load(self, tmp_path, **kwargs):
         params = {"parametrization_bins": {"aux": 3}, **kwargs}

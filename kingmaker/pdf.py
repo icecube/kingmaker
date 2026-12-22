@@ -35,7 +35,12 @@ class KingPDF:
     Parameters
     ----------
     angular_cutoff : float, optional
-        Maximum angular separation in radians. Default is pi (full sphere).
+        Maximum angular separation in radians, in (0, pi]. Default is pi (full sphere).
+
+    Raises
+    ------
+    ValueError
+        If ``angular_cutoff`` is not in (0, pi].
     """
 
     def __init__(
@@ -43,6 +48,8 @@ class KingPDF:
         *,
         angular_cutoff: float = np.pi,
     ) -> None:
+        if not 0 < angular_cutoff <= np.pi:
+            raise ValueError(f"angular_cutoff must be in (0, pi], got {angular_cutoff}.")
         self.angular_cutoff = angular_cutoff
 
     def norm(

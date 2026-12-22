@@ -54,6 +54,11 @@ class TestKingPDFInit:
         king = KingPDF(angular_cutoff=cutoff)
         assert king.angular_cutoff == cutoff
 
+    @pytest.mark.parametrize("cutoff", [0.0, -0.1, np.nextafter(np.pi, 4), 2 * np.pi, np.nan])
+    def test_invalid_cutoff_raises(self, cutoff):
+        with pytest.raises(ValueError, match="angular_cutoff"):
+            KingPDF(angular_cutoff=cutoff)
+
 
 # ---------------------------------------------------------------------------
 # PDF properties

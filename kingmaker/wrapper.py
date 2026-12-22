@@ -108,7 +108,8 @@ class KingSpatialLikelihood:
     Raises
     ------
     ValueError
-        If ``spectral_indices`` is not strictly increasing, the cache at
+        If ``angular_cutoff`` or ``marginalization_angular_cutoff`` is not in
+        (0, pi], ``spectral_indices`` is not strictly increasing, the cache at
         ``cache_name`` does not match the requested ``parametrization_bins``,
         ``spectral_indices``, ``extension_grid`` or ``bin_with_weights``
         (delete it and refit), or ``enable_marginalization`` is True without
@@ -175,6 +176,9 @@ class KingSpatialLikelihood:
             raise ValueError(
                 f"spectral_indices {self.spectral_indices} must be strictly increasing."
             )
+
+        # Instantiate the PDF object.
+        self.king_pdf = KingPDF(angular_cutoff=angular_cutoff)
 
         # Set some default values for the event-level parameters.
         self.event_distances = []
@@ -291,9 +295,6 @@ class KingSpatialLikelihood:
                 f"Cache {cache_name!r} has bin_with_weights={not bin_with_weights}. "
                 "Delete it and refit."
             )
-
-        # Instantiate the PDF object.
-        self.king_pdf = KingPDF(angular_cutoff=angular_cutoff)
 
         # Precompute the normalization constant for every (gamma, bin) combination
         # on the fitted grid once at init. set_events looks up per-event norms from
