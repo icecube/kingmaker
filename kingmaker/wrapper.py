@@ -176,6 +176,25 @@ class KingSpatialLikelihood:
                 f"Cache {cache_name!r} has spectral_indices {cached_gammas}, "
                 f"not {self.spectral_indices}. Delete it and refit."
             )
+        if self.keys != list(parametrization_bins):
+            raise ValueError(
+                f"Cache {cache_name!r} has parametrization_bins keys {self.keys}, "
+                f"not {list(parametrization_bins)}. Delete it and refit."
+            )
+        for key, spec in parametrization_bins.items():
+            cached_edges = self.parametrization_bins[key]
+            if not isinstance(spec, int) and (
+                np.shape(spec) != cached_edges.shape or not np.allclose(spec, cached_edges)
+            ):
+                raise ValueError(
+                    f"Cache {cache_name!r} has {key} edges {cached_edges}, not {spec}. "
+                    "Delete it and refit."
+                )
+        if bool(fitted_parameters.get("bin_with_weights", False)) != bin_with_weights:
+            raise ValueError(
+                f"Cache {cache_name!r} has bin_with_weights={not bin_with_weights}. "
+                "Delete it and refit."
+            )
 
         # Instantiate the PDF object.
         self.king_pdf = KingPDF(angular_cutoff=angular_cutoff)

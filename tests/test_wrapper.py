@@ -291,6 +291,32 @@ class TestGammaRange:
         assert likelihood.evaluate_pdf(events, gamma=2.0).nnz > 0
 
 
+class TestCacheValidation:
+    def _load(self, tmp_path, **kwargs):
+        params = {"parametrization_bins": {"aux": 3}, **kwargs}
+        return KingSpatialLikelihood(
+            signal_events=np.empty(0),
+            spectral_indices=SPECTRAL_INDICES,
+            cache_name=str(tmp_path / "king_cache.npz"),
+            **params,
+        )
+
+    @pytest.mark.parametrize(
+        "kwargs",
+        [
+            {"parametrization_bins": {"other": 3}},
+            {"parametrization_bins": {"aux": [0.0, 1.5, 3.0]}},
+            {"bin_with_weights": True},
+        ],
+    )
+    def test_mismatch_raises(self, likelihood, tmp_path, kwargs):
+        with pytest.raises(ValueError, match="Delete it and refit"):
+            self._load(tmp_path, **kwargs)
+
+    def test_matching_explicit_edges_load(self, likelihood, tmp_path):
+        self._load(tmp_path, parametrization_bins={"aux": BIN_EDGES})
+
+
 class TestSetEventsNoOp:
     def test_repeated_call_is_noop(self, likelihood):
         rng = np.random.default_rng(4)
