@@ -48,6 +48,7 @@ def _make_likelihood(tmp_path, angular_cutoff=np.pi, **kwargs):
         beta=BETA_VALUES,
         extension_grid=EXTENSION_GRID,
         spectral_indices=SPECTRAL_INDICES,
+        requested_bin_counts=[3],
     )
     return KingSpatialLikelihood(
         signal_events=np.empty(0),
@@ -76,6 +77,7 @@ def _make_multi_ext_likelihood(tmp_path, angular_cutoff=np.pi, extension_grid=No
         beta=MULTI_EXT_BETA_VALUES,
         extension_grid=MULTI_EXTENSION_GRID,
         spectral_indices=SPECTRAL_INDICES,
+        requested_bin_counts=[3],
     )
     return KingSpatialLikelihood(
         signal_events=np.empty(0),
@@ -296,6 +298,7 @@ class TestGammaRange:
             beta=BETA_VALUES[:, :1],
             extension_grid=EXTENSION_GRID,
             spectral_indices=[2.0],
+            requested_bin_counts=[3],
         )
         likelihood = KingSpatialLikelihood(
             signal_events=np.empty(0),
@@ -306,6 +309,16 @@ class TestGammaRange:
         events = _make_events(5, np.random.default_rng(5))
         likelihood.set_events(events, source_ras=np.array([0.0]), source_decs=np.array([0.0]))
         assert likelihood.evaluate_pdf(events, gamma=2.0).nnz > 0
+
+    @pytest.mark.parametrize("indices", [[3.0, 2.0], [1.0, 3.0, 2.0], [2.0, 2.0]])
+    def test_non_increasing_spectral_indices_raise(self, tmp_path, indices):
+        with pytest.raises(ValueError, match="strictly increasing"):
+            KingSpatialLikelihood(
+                signal_events=np.empty(0),
+                parametrization_bins={"aux": 3},
+                spectral_indices=indices,
+                cache_name=str(tmp_path / "unused.npz"),
+            )
 
 
 class TestCacheValidation:
@@ -322,6 +335,7 @@ class TestCacheValidation:
         "kwargs",
         [
             {"parametrization_bins": {"other": 3}},
+            {"parametrization_bins": {"aux": 4}},
             {"parametrization_bins": {"aux": [0.0, 1.5, 3.0]}},
             {"bin_with_weights": True},
         ],
@@ -335,6 +349,14 @@ class TestCacheValidation:
 
     def test_numpy_integer_bins_load(self, likelihood, tmp_path):
         self._load(tmp_path, parametrization_bins={"aux": np.int64(3)})
+
+    def test_missing_requested_bin_counts_raises(self, likelihood, tmp_path):
+        cache = tmp_path / "king_cache.npz"
+        contents = dict(np.load(cache, allow_pickle=True))
+        del contents["requested_bin_counts"]
+        np.savez(cache, **contents)
+        with pytest.raises(ValueError, match="requested_bin_counts"):
+            self._load(tmp_path)
 
 
 class TestSetEventsNoOp:
@@ -460,6 +482,7 @@ class TestBinLookup:
             beta=np.full((1, 3, 2), 2.5),
             extension_grid=np.array([0.0]),
             spectral_indices=SPECTRAL_INDICES,
+            requested_bin_counts=[2],
         )
         likelihood = KingSpatialLikelihood(
             signal_events=np.empty(0),

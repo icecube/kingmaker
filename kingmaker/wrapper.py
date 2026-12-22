@@ -47,7 +47,7 @@ class KingSpatialLikelihood:
         :class:`~kingmaker.fitting.KingPSFFitter` for how other bins are
         filled. Default is 100.
     spectral_indices : sequence of float, optional
-        Spectral indices to fit at, in ascending order. Evaluation at other
+        Spectral indices to fit at, strictly increasing. Evaluation at other
         spectral indices within this range interpolates linearly. Default is
         (1.0, 2.0, 3.0, 4.0).
     angular_cutoff : float, optional
@@ -108,10 +108,10 @@ class KingSpatialLikelihood:
     Raises
     ------
     ValueError
-        If the cache at ``cache_name`` does not match the requested
-        ``spectral_indices``, ``extension_grid``, ``bin_with_weights``, or
-        ``parametrization_bins`` keys and explicit edges (delete it and
-        refit), or if ``enable_marginalization`` is True without
+        If ``spectral_indices`` is not strictly increasing, the cache at
+        ``cache_name`` does not match the requested ``parametrization_bins``,
+        ``spectral_indices``, ``extension_grid`` or ``bin_with_weights``
+        (delete it and refit), or ``enable_marginalization`` is True without
         ``marginalization_source_decs``.
     """
 
@@ -149,7 +149,7 @@ class KingSpatialLikelihood:
         cache_name: str = "./king_parameters_cache.npz",
         remove_weight_outliers=True,
         weight_outlier_percentiles=(0, 95),
-        weight_field: str = "ow",
+        weight_field: str | None = "ow",
         true_ra_name: str = "trueRa",
         true_dec_name: str = "trueDec",
         true_energy_name: str = "trueE",
@@ -167,10 +167,14 @@ class KingSpatialLikelihood:
         # Store some of the configuration parameters for this instance.
         # Note that we don't need to store the signal events, dpsi_nbins,
         # or minimum counts since they're only necessary for fitting during
-        # initialization andnot for later evaluation. We'll also be storing
+        # initialization and not for later evaluation. We'll also be storing
         # the parametrization bins later, since the user may have simply
         # passed in a number of bins instead of actual bin edges.
         self.spectral_indices = np.atleast_1d(spectral_indices)
+        if np.any(np.diff(self.spectral_indices) <= 0):
+            raise ValueError(
+                f"spectral_indices {self.spectral_indices} must be strictly increasing."
+            )
 
         # Set some default values for the event-level parameters.
         self.event_distances = []
@@ -262,11 +266,20 @@ class KingSpatialLikelihood:
                 f"Cache {cache_name!r} has parametrization_bins keys {self.keys}, "
                 f"not {list(parametrization_bins)}. Delete it and refit."
             )
-        for key, spec in parametrization_bins.items():
+        if "requested_bin_counts" not in fitted_parameters:
+            raise ValueError(
+                f"Cache {cache_name!r} has no requested_bin_counts. Delete it and refit."
+            )
+        cached_counts = fitted_parameters["requested_bin_counts"]
+        for i, (key, spec) in enumerate(parametrization_bins.items()):
             cached_edges = self.parametrization_bins[key]
-            if not isinstance(spec, (int, np.integer)) and (
-                np.shape(spec) != cached_edges.shape or not np.allclose(spec, cached_edges)
-            ):
+            if isinstance(spec, (int, np.integer)):
+                mismatch = cached_counts[i] != spec
+            else:
+                mismatch = np.shape(spec) != cached_edges.shape or not np.allclose(
+                    spec, cached_edges
+                )
+            if mismatch:
                 raise ValueError(
                     f"Cache {cache_name!r} has {key} edges {cached_edges}, not {spec}. "
                     "Delete it and refit."

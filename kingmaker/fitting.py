@@ -150,6 +150,9 @@ class KingPSFFitter:
         # Validate and setup binning
         self._validate_fields(parametrization_bins)
         self.parametrization_bins = self._setup_bins(parametrization_bins)
+        self.requested_bin_counts = np.array(
+            [v if isinstance(v, (int, np.integer)) else 0 for v in parametrization_bins.values()]
+        )
         self.bin_names = list(self.parametrization_bins.keys())
         self.parametrization_shape = [len(bins) - 1 for bins in self.parametrization_bins.values()]
 
@@ -364,6 +367,7 @@ class KingPSFFitter:
             - 'fit_quality': Anderson-Darling statistics
             - 'event_counts': number of events per bin
             - 'parametrization_bins': bin edges
+            - 'requested_bin_counts': integer bin specs in key order, 0 for explicit edges
             - 'extension_grid': the extension values fit
             - 'spectral_indices': the spectral indices fit
             - 'bin_with_weights': whether bins used weighted percentiles
@@ -472,6 +476,7 @@ class KingPSFFitter:
             "fit_quality": self.fit_quality,
             "event_counts": self.event_counts,
             "parametrization_bins": self.parametrization_bins,  # type: ignore[dict-item]
+            "requested_bin_counts": self.requested_bin_counts,
             "extension_grid": self.extension_grid,
             "spectral_indices": self.spectral_indices,
             "bin_with_weights": np.array(self.bin_with_weights),

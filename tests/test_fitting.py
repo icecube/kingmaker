@@ -171,6 +171,23 @@ class TestKingPSFFitterStructure:
         with pytest.raises(ValueError, match="spectral_indices"):
             KingSpatialLikelihood(events, **{**kwargs, "spectral_indices": [3.0]})
 
+    def test_cache_checks_requested_bin_count(self, tmp_path):
+        rng = np.random.default_rng(RNG_SEED)
+        aux_vals = rng.integers(0, 2, 500).astype(float)
+        events = _make_events(500, np.radians(1.0), 2.5, "aux", aux_vals, rng)
+        kwargs = {
+            "parametrization_bins": {"aux": 4},
+            "spectral_indices": [2.0],
+            "weight_field": None,
+            "cache_name": str(tmp_path / "cache.npz"),
+            "verbose": False,
+        }
+        fitted = KingSpatialLikelihood(events, **kwargs)
+        assert len(fitted.parametrization_bins["aux"]) < 5  # duplicate edges dropped
+        KingSpatialLikelihood(events, **kwargs)
+        with pytest.raises(ValueError, match="Delete it and refit"):
+            KingSpatialLikelihood(events, **{**kwargs, "parametrization_bins": {"aux": 3}})
+
     def test_missing_energy_field_raises(self):
         rng = np.random.default_rng(RNG_SEED)
         events = _make_events(500, np.radians(1.0), 2.5, "ow", np.ones(500), rng)
