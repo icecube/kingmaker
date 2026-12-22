@@ -79,6 +79,7 @@ class KingSpatialLikelihood:
         marginalization_n_ra_bins: int = 100,
         extension_grid: npt.NDArray[np.floating] | None = None,
         bin_with_weights: bool = False,
+        verbose: bool = True,
     ):
         # Store some of the configuration parameters for this instance.
         # Note that we don't need to store the signal events, dpsi_nbins,
@@ -118,7 +119,7 @@ class KingSpatialLikelihood:
                 extension_grid=extension_grid,
                 bin_with_weights=bin_with_weights,
             )
-            fitted_parameters = fitter.fit_all_bins(verbose=True)
+            fitted_parameters = fitter.fit_all_bins(verbose=verbose)
             if cache_parameters and (cache_name is not None):
                 np.savez(cache_name, **fitted_parameters)  # type: ignore[arg-type]
 
@@ -183,7 +184,7 @@ class KingSpatialLikelihood:
             )
         for key, spec in parametrization_bins.items():
             cached_edges = self.parametrization_bins[key]
-            if not isinstance(spec, int) and (
+            if not isinstance(spec, (int, np.integer)) and (
                 np.shape(spec) != cached_edges.shape or not np.allclose(spec, cached_edges)
             ):
                 raise ValueError(
@@ -469,25 +470,22 @@ class KingSpatialLikelihood:
         """
         Look up fitted alpha/beta parameters from the bin containing each event.
 
-        Used internally by :meth:`set_events`. Useful for inspecting the fitted
-        King parameters assigned to specific events.
-
         Parameters
         ----------
         events : structured array
             Events to look up. Must contain the fields referenced by
-            ``parametrization_bins``. Only events selected by the mask set in
-            the most recent :meth:`set_events` call are returned.
+            ``parametrization_bins``.
         extension_index : int, optional
             Index into ``extension_grid``. Default is 0.
+
         Returns
         -------
-        alpha : ndarray, shape (n_gamma, n_masked_events)
+        alpha : ndarray, shape (n_gamma, n_events)
             Fitted alpha values for each spectral index and event.
-        beta : ndarray, shape (n_gamma, n_masked_events)
+        beta : ndarray, shape (n_gamma, n_events)
             Fitted beta values for each spectral index and event.
         """
-        alpha, beta, _ = self._lookup_event_grid(events, self.event_mask)
+        alpha, beta, _ = self._lookup_event_grid(events)
         return alpha[extension_index], beta[extension_index]
 
     def _gamma_bracket(self, gamma: float) -> tuple[int, int, float]:
@@ -540,12 +538,16 @@ class KingSpatialLikelihood:
         Raises
         ------
         ValueError
-            If ``gamma`` is outside the range of ``spectral_indices``.
+            If ``gamma`` is outside the range of ``spectral_indices``, neither
+            ``events`` nor ``alpha`` is given, or ``alpha`` and ``beta`` differ
+            in length.
         """
         if alpha is None:
-            assert events is not None
+            if events is None:
+                raise ValueError("Pass either events or alpha and beta.")
             alpha, beta = self.get_alpha_beta(events, extension_index)
-        assert len(alpha) == len(beta)
+        if beta is None or len(alpha) != len(beta):
+            raise ValueError("alpha and beta must be given together with the same length.")
 
         i, j, t = self._gamma_bracket(gamma)
         return (1 - t) * alpha[i] + t * alpha[j], (1 - t) * beta[i] + t * beta[j]

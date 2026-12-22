@@ -233,6 +233,23 @@ class TestMultipleSources:
         assert dense[3, 0] == 0.0 and dense[3, 1] == 0.0
 
 
+class TestGetAlphaBeta:
+    def test_returns_every_event(self, tmp_path):
+        likelihood = _make_likelihood(tmp_path, angular_cutoff=np.radians(1.0))
+        events = _make_events(4, np.random.default_rng(18))
+        alpha, _ = likelihood.get_alpha_beta(events)
+        assert alpha.shape == (len(SPECTRAL_INDICES), 12)
+        likelihood.set_events(events, source_ras=np.array([np.pi]), source_decs=np.array([0.0]))
+        alpha, _ = likelihood.get_alpha_beta(events)
+        assert alpha.shape == (len(SPECTRAL_INDICES), 12)
+
+    def test_gamma_lookup_needs_events_or_both_params(self, likelihood):
+        with pytest.raises(ValueError, match="events"):
+            likelihood.get_alpha_beta_gamma(2.0)
+        with pytest.raises(ValueError, match="same length"):
+            likelihood.get_alpha_beta_gamma(2.0, alpha=np.ones((len(SPECTRAL_INDICES), 2)))
+
+
 class TestGetAlphaBetaGammaExact:
     def test_exact_gamma_matches_direct_lookup(self, likelihood):
         rng = np.random.default_rng(2)
@@ -315,6 +332,9 @@ class TestCacheValidation:
 
     def test_matching_explicit_edges_load(self, likelihood, tmp_path):
         self._load(tmp_path, parametrization_bins={"aux": BIN_EDGES})
+
+    def test_numpy_integer_bins_load(self, likelihood, tmp_path):
+        self._load(tmp_path, parametrization_bins={"aux": np.int64(3)})
 
 
 class TestSetEventsNoOp:

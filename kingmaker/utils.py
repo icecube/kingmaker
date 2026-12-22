@@ -39,7 +39,9 @@ def angular_distance(
 
 
 def _bin_index(edges: npt.ArrayLike, values: npt.ArrayLike) -> npt.NDArray[np.intp]:
-    """Index of the bin containing each value, clamped to the edge bins."""
+    """Index of the bin containing each value, clamped to the edge bins; ValueError on NaN."""
+    if np.isnan(values).any():
+        raise ValueError("Cannot assign NaN values to parametrization bins.")
     return np.clip(np.digitize(values, edges), 1, len(edges) - 1) - 1  # type: ignore[arg-type]
 
 

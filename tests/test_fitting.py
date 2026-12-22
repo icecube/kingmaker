@@ -106,6 +106,12 @@ class TestKingPSFFitterStructure:
         )
         assert fitter.parametrization_shape == [4]
 
+    def test_numpy_integer_bin_count(self):
+        rng = np.random.default_rng(RNG_SEED)
+        events = _make_events(3000, np.radians(1.0), 2.5, "aux", rng.uniform(0, 1, 3000), rng)
+        fitter = KingPSFFitter(events, parametrization_bins={"aux": np.int64(4)}, weight_field=None)
+        assert fitter.parametrization_shape == [4]
+
     def test_percentile_bins_with_repeated_values_are_strictly_increasing(self):
         rng = np.random.default_rng(RNG_SEED)
         aux_vals = np.where(rng.uniform(size=3000) < 0.5, 0.0, rng.uniform(0, 1, 3000))
@@ -183,6 +189,13 @@ class TestKingPSFFitterStructure:
         )
         fitter.fit_all_bins(verbose=True)
         assert "Fitted 4 bins, skipped 2 bins" in capsys.readouterr().out
+
+    def test_quiet_fit_prints_nothing(self, capsys):
+        rng = np.random.default_rng(RNG_SEED)
+        events = _make_events(500, np.radians(1.0), 2.5, "aux", np.zeros(500), rng)
+        fitter = KingPSFFitter(events, parametrization_bins={"aux": [-1.0, 1.0]}, weight_field=None)
+        fitter.fit_all_bins(verbose=False)
+        assert capsys.readouterr() == ("", "")
 
 
 # ---------------------------------------------------------------------------

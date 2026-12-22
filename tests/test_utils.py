@@ -217,3 +217,7 @@ class TestBinIndex:
         edges = np.array([0.0, 1.0, 3.0])
         values = [-5.0, 0.0, 0.99, 1.0, 2.9, 3.0, 10.0]
         np.testing.assert_array_equal(_bin_index(edges, values), [0, 0, 0, 1, 1, 1, 1])
+
+    def test_nan_raises(self):
+        with pytest.raises(ValueError, match="NaN"):
+            _bin_index(np.array([0.0, 1.0, 3.0]), [0.5, np.nan])

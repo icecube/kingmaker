@@ -238,7 +238,7 @@ class KingPSFFitter:
 
         bins_dict = {}
         for key, val in parametrization_bins.items():
-            if isinstance(val, int):
+            if isinstance(val, (int, np.integer)):
                 # Create equal-probability bins
                 bins_dict[key] = self._get_percentile_bins(val, self.signal_events[key], weights)
             elif isinstance(val, (tuple, list, np.ndarray)):
@@ -381,7 +381,9 @@ class KingPSFFitter:
         n_skipped = 0
         dpsi_median = np.full(self.fit_alpha.shape, np.nan)
         total_bins = np.prod(self.parametrization_shape)
-        for bin_indices in tqdm(np.ndindex(*self.parametrization_shape), total=total_bins):
+        for bin_indices in tqdm(
+            np.ndindex(*self.parametrization_shape), total=total_bins, disable=not verbose
+        ):
             flat_idx = int(np.ravel_multi_index(bin_indices, tuple(self.parametrization_shape)))
             event_idx = self._event_sort_order[
                 self._bin_boundaries[flat_idx] : self._bin_boundaries[flat_idx + 1]
