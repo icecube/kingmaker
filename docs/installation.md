@@ -6,14 +6,21 @@
 - `numpy`
 - `scipy`
 - `numba`
-- `matplotlib`
 - `healpy`
+- `tqdm`
 
 ## From source
 
 ```bash
-git clone https://github.com/mjlarson/kingmaker.git
+git clone https://github.com/icecube/kingmaker.git
 pip install ./kingmaker
+```
+
+To use `KingPSFFitter.plot_fit` or run the example notebooks, also install
+matplotlib:
+
+```bash
+pip install "./kingmaker[plot]"
 ```
 
 ## Development install

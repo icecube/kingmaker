@@ -1,3 +1,5 @@
+"""King spatial PDFs: point source, RA-marginalized and template-smeared."""
+
 import warnings
 from typing import cast
 
@@ -8,8 +10,18 @@ from scipy.interpolate import interpn
 from scipy.sparse import csr_array
 from scipy.special import legendre_p_all, sph_harm_y_all
 
-from .distribution import _log10pi, _norm, _unnormalized_cdf, _unnormalized_pdf
-from .utils import _build_marginalized_grid, angular_distance
+from .distribution import _beta_bounds, _log10pi, _norm, _unnormalized_cdf, _unnormalized_pdf
+from .utils import _build_marginalized_grid, _pre_mask_and_distance, _trilinear, angular_distance
+
+
+def _check_params(
+    alpha: float | npt.NDArray[np.floating], beta: float | npt.NDArray[np.floating]
+) -> None:
+    """Raise ValueError if alpha or beta is outside the King distribution's domain."""
+    if not np.all(np.isfinite(alpha) & (alpha > 0)):
+        raise ValueError("alpha must be finite and > 0 for the King distribution.")
+    if not np.all(np.isfinite(beta) & (beta > 1)):
+        raise ValueError("beta must be finite and > 1 for the King distribution.")
 
 
 class KingPDF:
@@ -18,12 +30,17 @@ class KingPDF:
     function (CDF) for the King spatial distribution.
 
     This class manages PDF and CDF evaluations with support for angular cutoffs
-    and proper normalization over the sphere.
+    and normalization over solid angle within the cutoff.
 
     Parameters
     ----------
     angular_cutoff : float, optional
-        Maximum angular separation in radians. Default is pi (full sphere).
+        Maximum angular separation in radians, in (0, pi]. Default is pi (full sphere).
+
+    Raises
+    ------
+    ValueError
+        If ``angular_cutoff`` is not in (0, pi].
     """
 
     def __init__(
@@ -31,6 +48,8 @@ class KingPDF:
         *,
         angular_cutoff: float = np.pi,
     ) -> None:
+        if not 0 < angular_cutoff <= np.pi:
+            raise ValueError(f"angular_cutoff must be in (0, pi], got {angular_cutoff}.")
         self.angular_cutoff = angular_cutoff
 
     def norm(
@@ -53,7 +72,7 @@ class KingPDF:
         float or ndarray
             Normalization constant(s) such that PDF integrates to 1.
         """
-        return _norm(alpha, beta, self.angular_cutoff)
+        return _norm(alpha, beta, self.angular_cutoff)  # type: ignore[no-any-return]
 
     def pdf_from_norm(
         self,
@@ -89,14 +108,14 @@ class KingPDF:
             ``norm * unnormalized_pdf(x, alpha, beta)``, broadcast over
             inputs.
         """
-        return norm * _unnormalized_pdf(x, alpha, beta)
+        return norm * _unnormalized_pdf(x, alpha, beta)  # type: ignore[no-any-return]
 
     def pdf(
         self,
         x: float | npt.NDArray[np.floating],
         alpha: float | npt.NDArray[np.floating],
         beta: float | npt.NDArray[np.floating],
-    ) -> float | npt.NDArray[np.floating]:
+    ) -> npt.NDArray[np.floating]:
         """
         Evaluate the normalized King PDF at given angular separation(s).
 
@@ -117,30 +136,12 @@ class KingPDF:
         ndarray
             Normalized PDF value(s) with units of probability/steradian.
         """
-        # Scalar-like: check if we can shortcut using the angular cutoff.
-        if (np.isscalar(x) and (x > self.angular_cutoff)) or (  # type: ignore[operator]
-            isinstance(x, np.ndarray) and x.size == 1 and float(x.flat[0]) > self.angular_cutoff
-        ):
-            return 0
-
-        if np.any(alpha <= 0):
-            raise ValueError("Received alpha <= 0. The King distribution is not defined here.")
-        if np.any(beta <= 1):
-            raise ValueError("Received beta <= 1. The King distribution is not defined here.")
-
-        # Broadcast
-        x, alpha, beta = np.broadcast_arrays(x, alpha, beta)
-
-        # And mask
-        normalized_pdf = np.zeros_like(x)
+        _check_params(alpha, beta)
+        x, alpha, beta = np.broadcast_arrays(np.asarray(x, dtype=np.float64), alpha, beta)
+        normalized_pdf = np.zeros(x.shape)
         mask = x <= self.angular_cutoff
         x, alpha, beta = x[mask], alpha[mask], beta[mask]
-
-        # Nope. Do the calculations.
-        norm = self.norm(alpha, beta)
-        unnormalized_pdf = _unnormalized_pdf(x, alpha, beta)
-        normalized_pdf[mask] = norm * unnormalized_pdf
-
+        normalized_pdf[mask] = self.norm(alpha, beta) * _unnormalized_pdf(x, alpha, beta)
         return normalized_pdf
 
     def cdf(
@@ -148,7 +149,7 @@ class KingPDF:
         x: float | npt.NDArray[np.floating],
         alpha: float | npt.NDArray[np.floating],
         beta: float | npt.NDArray[np.floating],
-    ) -> float | npt.NDArray[np.floating]:
+    ) -> npt.NDArray[np.floating]:
         """
         Evaluate the normalized King CDF at given angular separation(s).
 
@@ -169,35 +170,12 @@ class KingPDF:
         ndarray
             Normalized CDF value(s) (cumulative probability).
         """
-        # Scalar-like: check if we can shortcut using the angular cutoff.
-        if np.isscalar(x):
-            if x > self.angular_cutoff:  # type: ignore[operator]
-                return 1
-        elif isinstance(x, np.ndarray) and x.size == 1 and float(x.flat[0]) > self.angular_cutoff:
-            return 1
-
-        if np.any(alpha <= 0):
-            raise ValueError(
-                "Received alpha <= 0. The King distribution is onlydefined for alpha > 0."
-            )
-        if np.any(beta <= 1):
-            raise ValueError(
-                "Received beta <= 1. The King distribution is onlydefined for beta > 1."
-            )
-
-        # Broadcast
-        x, alpha, beta = np.broadcast_arrays(x, alpha, beta)
-
-        # And mask
-        normalized_cdf = np.ones_like(x)
+        _check_params(alpha, beta)
+        x, alpha, beta = np.broadcast_arrays(np.asarray(x, dtype=np.float64), alpha, beta)
+        normalized_cdf = np.ones(x.shape)
         mask = x <= self.angular_cutoff
         x, alpha, beta = x[mask], alpha[mask], beta[mask]
-
-        # Nope. Do the calculations.
-        norm = self.norm(alpha, beta)
-        unnormalized_cdf = _unnormalized_cdf(x, alpha, beta)
-        normalized_cdf[mask] = norm * unnormalized_cdf
-
+        normalized_cdf[mask] = self.norm(alpha, beta) * _unnormalized_cdf(x, alpha, beta)
         return normalized_cdf
 
     def sample(
@@ -206,7 +184,6 @@ class KingPDF:
         alpha: float,
         beta: float,
         rng: np.random.Generator | None = None,
-        n_grid: int = 10000,
     ) -> npt.NDArray[np.floating]:
         """
         Sample angular separations from the King distribution via inverse CDF.
@@ -221,27 +198,23 @@ class KingPDF:
             King distribution beta parameter (tail weight).
         rng : np.random.Generator, optional
             Random number generator. If None, uses np.random.default_rng().
-        n_grid : int, optional
-            Number of points in the CDF lookup grid. Higher values give more
-            accurate sampling at the cost of memory and setup time. Default
-            is 10000, which gives ~arcminute accuracy.
 
         Returns
         -------
         ndarray
             Angular separations in radians, shape (n,).
         """
-
-        if np.any(alpha <= 0):
-            raise ValueError("Received alpha <= 0. The PDF is not defined here.")
-        if np.any(beta <= 1):
-            raise ValueError("Received beta <= 1. The PDF is not defined here.")
-
+        _check_params(alpha, beta)
         if rng is None:
             rng = np.random.default_rng()
-        psi_grid = np.linspace(1e-6, self.angular_cutoff, n_grid)
-        cdf_grid = cast(npt.NDArray[np.floating], self.cdf(psi_grid, alpha, beta))
-        return np.interp(rng.uniform(0, cdf_grid[-1], n), cdf_grid, psi_grid)
+
+        # Exact inverse of the King CDF.
+        alpha2beta = alpha**2 * beta
+        tail = -np.expm1((1 - beta) * np.log1p((1 - np.cos(self.angular_cutoff)) / alpha2beta))
+        u = rng.uniform(0, 1, n)
+        one_minus_cos = alpha2beta * np.expm1(np.log1p(-u * tail) / (1 - beta))
+        psi: npt.NDArray[np.floating] = 2 * np.arcsin(np.sqrt(np.minimum(one_minus_cos / 2, 1)))
+        return psi
 
     def evaluate(
         self,
@@ -257,12 +230,9 @@ class KingPDF:
         """
         Evaluate the King PDF for all (event, source) pairs and return a sparse matrix.
 
-        On the first call, identifies pairs within ``angular_cutoff`` via a
-        declination pre-filter and a full great-circle distance check, then
-        evaluates the King PDF for those pairs. On repeated calls with the same
-        event and source positions, pass the result of a previous call as
-        ``mask`` to skip the masking step entirely and go straight to vectorized
-        PDF evaluation using the cached sparsity pattern.
+        Pairs within ``angular_cutoff`` are found on the first call. Pass the
+        result of a previous call as ``mask`` to reuse them for the same event
+        and source positions.
 
         Parameters
         ----------
@@ -279,15 +249,15 @@ class KingPDF:
         beta : ndarray, shape (n_events,)
             Per-event King beta parameter.
         mask : csr_array, optional
-            Sparse array whose nonzero structure encodes the valid
-            (event, source) pairs. When provided, the angular-distance loop
-            is skipped and only the indexed pairs are evaluated. Pass the
-            result of a previous :meth:`evaluate` call to reuse the geometry.
+            Sparse array whose stored entries are the (event, source) pairs to
+            evaluate. Pass the result of a previous :meth:`evaluate` call to
+            reuse the geometry.
 
         Returns
         -------
         csr_array, shape (n_events, n_sources)
             Sparse array of PDF values, indexed ``[event_index, source_index]``.
+            Stores every pair within ``angular_cutoff``, zeros included.
         """
         source_ras = np.atleast_1d(np.asarray(source_ras, dtype=np.float64))
         source_decs = np.atleast_1d(np.asarray(source_decs, dtype=np.float64))
@@ -296,64 +266,21 @@ class KingPDF:
         alpha = np.asarray(alpha, dtype=np.float64)
         beta = np.asarray(beta, dtype=np.float64)
 
-        n_events = len(event_ras)
-        n_sources = len(source_ras)
-
         if mask is not None:
-            rows, cols = mask.nonzero()
+            coo = mask.tocoo()
+            rows, cols = coo.row, coo.col
             psi = angular_distance(
-                source_ras[cols],
-                source_decs[cols],
-                event_ras[rows],
-                event_decs[rows],
+                source_ras[cols], source_decs[cols], event_ras[rows], event_decs[rows]
             )
-            vals = np.asarray(
-                self.pdf(psi, alpha[rows], beta[rows]),
-                dtype=np.float64,
-            )
-            nonzero = vals > 0.0
-            return csr_array(
-                (vals[nonzero], (rows[nonzero], cols[nonzero])),
-                shape=(n_events, n_sources),
-                dtype=np.float64,
+        else:
+            rows, cols, psi = _pre_mask_and_distance(
+                event_ras, event_decs, source_ras, source_decs, self.angular_cutoff
             )
 
-        row_chunks, col_chunks, val_chunks = [], [], []
-        for source_index, (src_ra, src_dec) in enumerate(zip(source_ras, source_decs)):
-            dec_mask = np.abs(event_decs - src_dec) <= self.angular_cutoff
-            candidate_indices = np.flatnonzero(dec_mask)
-            if len(candidate_indices) == 0:
-                continue
-
-            psi = angular_distance(
-                src_ra,
-                src_dec,
-                event_ras[candidate_indices],
-                event_decs[candidate_indices],
-            )
-            within_cutoff = psi <= self.angular_cutoff
-            event_indices = candidate_indices[within_cutoff]
-            if len(event_indices) == 0:
-                continue
-
-            vals = np.asarray(
-                self.pdf(psi[within_cutoff], alpha[event_indices], beta[event_indices]),
-                dtype=np.float64,
-            )
-            nonzero = vals > 0.0
-            row_chunks.append(event_indices[nonzero])
-            col_chunks.append(np.full(int(nonzero.sum()), source_index, dtype=np.intp))
-            val_chunks.append(vals[nonzero])
-
-        if not row_chunks:
-            return csr_array((n_events, n_sources), dtype=np.float64)
-
+        vals = self.pdf(psi, alpha[rows], beta[rows])
         return csr_array(
-            (
-                np.concatenate(val_chunks),
-                (np.concatenate(row_chunks), np.concatenate(col_chunks)),
-            ),
-            shape=(n_events, n_sources),
+            (vals, (rows, cols)),
+            shape=(len(event_ras), len(source_ras)),
             dtype=np.float64,
         )
 
@@ -367,8 +294,8 @@ class MarginalizedKingPDF:
     construction and evaluates it via trilinear interpolation at runtime.
 
     :meth:`evaluate` returns a :class:`scipy.sparse.csr_array` of shape
-    ``(n_events, n_sources)`` whose nonzero entries are the RA-averaged PDF
-    values for event–source pairs within ``angular_cutoff`` of each other.
+    ``(n_events, n_sources)`` whose stored entries are the RA-averaged PDF
+    values for event–source pairs within ``angular_cutoff`` in declination.
     A :class:`~kingmaker.pdf.KingPDF` instance is accessible via :attr:`king`
     for sampling, CDF evaluation, and similar point-source operations.
     Valid alpha and beta outside the grid are clamped to its edges with a
@@ -383,14 +310,14 @@ class MarginalizedKingPDF:
         Maximum angular separation in radians. The RA integral is zero for
         events farther than this from a source. Default is pi.
     points_alpha : ndarray, optional
-        Alpha grid points in radians. Default: 30 log-spaced values from
-        0.05 degrees to pi.
+        Alpha grid points in radians, at least 2. Default: 30 log-spaced values
+        from 0.05 degrees to pi.
     points_beta : ndarray, optional
-        Beta grid points. Default: 60 log-spaced values from 1.01 to 1000,
-        matching the :class:`~kingmaker.fitting.KingPSFFitter` bounds.
+        Beta grid points, at least 2. Default: 60 log-spaced values from 1.01
+        to 1000, matching the :class:`~kingmaker.fitting.KingPSFFitter` bounds.
     n_signed_delta_dec : int, optional
-        Number of grid points in the signed declination-offset axis, asinh-spaced
-        to concentrate them near zero. Default: 200.
+        Number of grid points in the signed declination-offset axis, at least 2,
+        asinh-spaced to concentrate them near zero. Default: 200.
     n_ra_bins : int, optional
         Number of asinh-spaced RA integration intervals per source, spanning
         the RA half-width of ``angular_cutoff``. Default: 100.
@@ -409,9 +336,7 @@ class MarginalizedKingPDF:
         self.king = KingPDF(angular_cutoff=angular_cutoff)
         self.angular_cutoff = angular_cutoff
 
-        self.source_declination = np.sort(
-            np.atleast_1d(np.asarray(source_declination, dtype=np.float64))
-        )
+        self.source_declination = np.unique(np.asarray(source_declination, dtype=np.float64))
 
         self._points_alpha = np.sort(
             np.asarray(
@@ -423,7 +348,7 @@ class MarginalizedKingPDF:
         )
         self._points_beta = np.sort(
             np.asarray(
-                points_beta if points_beta is not None else np.geomspace(1.01, 1000, 60),
+                points_beta if points_beta is not None else np.geomspace(*_beta_bounds, 60),
                 dtype=np.float64,
             )
         )
@@ -437,6 +362,10 @@ class MarginalizedKingPDF:
         if np.any(self._points_beta <= 1):
             raise ValueError(
                 "points_beta contains values <= 1. The King PDF is not defined in this region."
+            )
+        if min(len(self._points_alpha), len(self._points_beta), n_signed_delta_dec) < 2:
+            raise ValueError(
+                "points_alpha, points_beta and n_signed_delta_dec need at least 2 points each."
             )
 
         self._build_cache()
@@ -476,56 +405,68 @@ class MarginalizedKingPDF:
         )
         # self._grid has shape (n_sources, n_alpha, n_beta, n_signed_delta_dec)
 
-    @staticmethod
-    def _check_params(alpha: npt.NDArray[np.floating], beta: npt.NDArray[np.floating]) -> None:
-        """Raise ValueError if alpha or beta is outside the King distribution's domain."""
-        if not np.all(np.isfinite(alpha) & (alpha > 0)):
-            raise ValueError("alpha must be finite and > 0 for the King distribution.")
-        if not np.all(np.isfinite(beta) & (beta > 1)):
-            raise ValueError("beta must be finite and > 1 for the King distribution.")
-
-    def _interpolate(self, queries: npt.NDArray[np.floating]) -> npt.NDArray[np.floating]:
+    def _interpolate(
+        self,
+        rows: npt.NDArray[np.intp],
+        alpha: npt.NDArray[np.floating],
+        beta: npt.NDArray[np.floating],
+        signed_delta_dec: npt.NDArray[np.floating],
+    ) -> npt.NDArray[np.floating]:
         """
         Interpolate the grid, clamping alpha and beta to its edges.
 
         Parameters
         ----------
-        queries : ndarray, shape (n, 4)
-            Rows of (source_dec, log10(alpha), beta, signed_delta_dec).
-            Modified in place when clamping.
+        rows : ndarray of int, shape (n,)
+            Grid row (source) of each query.
+        alpha : ndarray, shape (n,)
+            King alpha in radians.
+        beta : ndarray, shape (n,)
+            King beta.
+        signed_delta_dec : ndarray, shape (n,)
+            dec_reco - source_dec in radians.
 
         Returns
         -------
         ndarray, shape (n,)
             Interpolated PDF values in sr⁻¹.
         """
-        params = queries[:, 1:3]
-        lower = np.array([self._log10_points_alpha[0], self._points_beta[0]])
-        upper = np.array([self._log10_points_alpha[-1], self._points_beta[-1]])
-        if np.any((params < lower) | (params > upper)):
+        log10_alpha = np.log10(alpha)
+        alpha_lo, alpha_hi = self._log10_points_alpha[[0, -1]]
+        beta_lo, beta_hi = self._points_beta[[0, -1]]
+        if np.any(
+            (log10_alpha < alpha_lo)
+            | (log10_alpha > alpha_hi)
+            | (beta < beta_lo)
+            | (beta > beta_hi)
+        ):
             warnings.warn(
                 "alpha or beta outside the marginalization grid; clamping to grid edges. "
                 "Widen points_alpha or points_beta to avoid this.",
                 RuntimeWarning,
                 stacklevel=3,
             )
-            np.clip(params, lower, upper, out=params)
-        return cast(
-            npt.NDArray[np.floating],
-            interpn(
-                (
-                    self.source_declination,
-                    self._log10_points_alpha,
-                    self._points_beta,
-                    self._signed_delta_dec,
-                ),
-                self._grid,
-                queries,
-                method="linear",
-                bounds_error=False,
-                fill_value=0.0,
-            ),
+            log10_alpha = np.clip(log10_alpha, alpha_lo, alpha_hi)
+            beta = np.clip(beta, beta_lo, beta_hi)
+        return _trilinear(
+            self._grid,
+            rows,
+            log10_alpha,
+            beta,
+            signed_delta_dec,
+            self._log10_points_alpha,
+            self._points_beta,
+            self._signed_delta_dec,
         )
+
+    def _source_rows(self, source_decs: npt.NDArray[np.floating]) -> npt.NDArray[np.intp]:
+        """Grid row of each of ``source_decs``; ValueError if not in ``source_declination``."""
+        rows = np.searchsorted(self.source_declination, source_decs)
+        rows = np.minimum(rows, len(self.source_declination) - 1)
+        missing = source_decs[self.source_declination[rows] != source_decs]
+        if missing.size:
+            raise ValueError(f"Source declinations {missing} are not in source_declination.")
+        return rows
 
     def pdf(
         self,
@@ -552,13 +493,19 @@ class MarginalizedKingPDF:
         beta : float or ndarray, shape (n_events,)
             Per-event King beta parameter.
         source_dec : float
-            True source declination in radians.
+            Source declination in radians; one of ``source_declination``.
 
         Returns
         -------
         ndarray, shape (n_events,)
             RA-averaged PDF values in sr⁻¹. Zero for events farther than
             ``angular_cutoff`` from ``source_dec`` in declination.
+
+        Raises
+        ------
+        ValueError
+            If ``source_dec`` is not in ``source_declination``, or alpha or
+            beta is outside the King domain.
         """
         x, alpha, beta = np.broadcast_arrays(
             np.asarray(x, dtype=np.float64),
@@ -568,24 +515,19 @@ class MarginalizedKingPDF:
         x = np.atleast_1d(x)
         alpha = np.atleast_1d(alpha)
         beta = np.atleast_1d(beta)
-        self._check_params(alpha, beta)
+        _check_params(alpha, beta)
+        (row,) = self._source_rows(np.atleast_1d(source_dec))
 
         signed_delta_dec = x - float(source_dec)
         within = np.abs(signed_delta_dec) <= self.angular_cutoff
 
         result = np.zeros(len(x), dtype=np.float64)
-        if not np.any(within):
-            return result
-
-        queries = np.column_stack(
-            [
-                np.full(int(within.sum()), float(source_dec)),
-                np.log10(alpha[within]),
-                beta[within],
-                signed_delta_dec[within],
-            ]
+        result[within] = self._interpolate(
+            np.full(np.count_nonzero(within), row),
+            alpha[within],
+            beta[within],
+            signed_delta_dec[within],
         )
-        result[within] = self._interpolate(queries)
         return result
 
     def evaluate(
@@ -611,7 +553,7 @@ class MarginalizedKingPDF:
         Parameters
         ----------
         source_decs : ndarray, shape (n_sources,)
-            True source declination(s) in radians.
+            Source declinations in radians, each in ``source_declination``.
         event_decs : ndarray, shape (n_events,)
             Reconstructed event declination(s) in radians.
         alpha : ndarray, shape (n_events,)
@@ -619,75 +561,49 @@ class MarginalizedKingPDF:
         beta : ndarray, shape (n_events,)
             Per-event King beta parameter.
         mask : csr_array, optional
-            Sparse array whose nonzero structure encodes the valid
-            (event, source) pairs. When provided, the masking loop is skipped
-            and only the indexed pairs are evaluated. Pass the result of a
-            previous :meth:`evaluate` call to reuse the geometry.
+            Sparse array whose stored entries are the (event, source) pairs to
+            evaluate; skips the masking loop. Pass the result of a previous
+            :meth:`evaluate` call to reuse the geometry.
 
         Returns
         -------
         csr_array, shape (n_events, n_sources)
             Sparse array of RA-averaged PDF values (sr⁻¹), indexed
-            ``[event_index, source_index]``.
+            ``[event_index, source_index]``. Stores every pair within
+            ``angular_cutoff`` in declination, zeros included.
+
+        Raises
+        ------
+        ValueError
+            If any of ``source_decs`` is not in ``source_declination``, or
+            alpha or beta is outside the King domain.
         """
         source_decs = np.atleast_1d(np.asarray(source_decs, dtype=np.float64))
         event_decs = np.asarray(event_decs, dtype=np.float64)
         alpha = np.asarray(alpha, dtype=np.float64)
         beta = np.asarray(beta, dtype=np.float64)
-        self._check_params(alpha, beta)
+        _check_params(alpha, beta)
+        source_rows = self._source_rows(source_decs)
 
         n_events = len(event_decs)
         n_sources = len(source_decs)
 
         if mask is not None:
-            rows, cols = mask.nonzero()
-            signed_delta_dec = event_decs[rows] - source_decs[cols]
-            queries = np.column_stack(
-                [
-                    source_decs[cols],
-                    np.log10(alpha[rows]),
-                    beta[rows],
-                    signed_delta_dec,
-                ]
-            )
-            values = self._interpolate(queries)
-            return csr_array(
-                (values, (rows, cols)),
-                shape=(n_events, n_sources),
-                dtype=np.float64,
-            )
+            coo = mask.tocoo()
+            rows, cols = coo.row, coo.col
+        else:
+            in_band = [
+                np.flatnonzero(np.abs(event_decs - source_dec) <= self.angular_cutoff)
+                for source_dec in source_decs
+            ]
+            rows = np.concatenate([np.empty(0, dtype=np.intp), *in_band])
+            cols = np.repeat(np.arange(n_sources), [len(r) for r in in_band])
 
-        row_chunks, col_chunks, query_chunks = [], [], []
-        for source_index, source_dec in enumerate(source_decs):
-            signed_delta_dec = event_decs - source_dec
-            event_indices = np.flatnonzero(np.abs(signed_delta_dec) <= self.angular_cutoff)
-            if len(event_indices) == 0:
-                continue
-            row_chunks.append(event_indices)
-            col_chunks.append(np.full(len(event_indices), source_index, dtype=np.intp))
-            query_chunks.append(
-                np.column_stack(
-                    [
-                        np.full(len(event_indices), source_dec),
-                        np.log10(alpha[event_indices]),
-                        beta[event_indices],
-                        signed_delta_dec[event_indices],
-                    ]
-                )
-            )
-
-        if not query_chunks:
-            return csr_array((n_events, n_sources), dtype=np.float64)
-
-        rows = np.concatenate(row_chunks)
-        cols = np.concatenate(col_chunks)
-        queries = np.vstack(query_chunks)
-
-        values = self._interpolate(queries)
-
-        nonzero = values > 0.0
+        values = self._interpolate(
+            source_rows[cols], alpha[rows], beta[rows], event_decs[rows] - source_decs[cols]
+        )
         return csr_array(
-            (values[nonzero], (rows[nonzero], cols[nonzero])),
+            (values, (rows, cols)),
             shape=(n_events, n_sources),
             dtype=np.float64,
         )

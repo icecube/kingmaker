@@ -27,7 +27,7 @@ right ascension for signal-subtraction likelihoods.
    # inverse CDF. These are offsets from the source, not full positions --
    # combine with a uniformly-random position angle to get a reconstructed
    # (ra, dec) for a given true source position.
-   psi = king.sample(10_000, alpha, beta, n_grid=10_000)
+   psi = king.sample(10_000, alpha, beta)
 
 **Averaging over right ascension**
 
@@ -69,15 +69,12 @@ scrambling, for a source at a given true declination.
 - ``angular_cutoff`` (constructor): truncates the PDF's support and
   renormalizes. Use this to restrict evaluation to a search window instead
   of the full sphere.
-- ``n_grid`` (``sample``): size of the CDF lookup grid used for inverse
-  transform sampling. Higher values trade memory/setup time for accuracy;
-  the default of 10000 gives roughly arcminute accuracy.
 - ``source_declination`` / ``points_alpha`` / ``points_beta`` /
   ``n_signed_delta_dec`` / ``n_ra_bins`` (:class:`~kingmaker.pdf.MarginalizedKingPDF`
   constructor): control the source positions and interpolation grid for the
   RA-averaged PDF. See :doc:`signal_subtraction` for details.
 
-`basic_demo.ipynb <https://github.com/mjlarson/kingmaker/blob/main/examples/basic_demo.ipynb>`_
+`basic_demo.ipynb <https://github.com/icecube/kingmaker/blob/main/examples/basic_demo.ipynb>`_
     Parameter effects, normalization checks, and sampling/evaluation speed
     benchmarks.
 
@@ -144,8 +141,8 @@ bin.
    alpha_fit = results["alpha"]  # shape (n_extension, n_gamma, n_logE, n_dec)
    beta_fit = results["beta"]
 
-   # Continuous evaluation between bin centers:
-   alpha_interp, beta_interp = fitter.get_interpolator(gamma_index=0)
+   # Continuous evaluation between bin centers (default method="nearest"):
+   alpha_interp, beta_interp = fitter.get_interpolator(gamma_index=0, method="linear")
    point = np.array([[3.5, np.arcsin(0.0)]])  # [logE, dec]
    alpha_value = alpha_interp(point)
 
@@ -157,8 +154,11 @@ bin.
 - ``parametrization_bins``: each value is either an ``int`` (equal-probability
   bins computed from the MC) or an explicit array of bin edges.
 - ``dpsi_nbins``: resolution of the angular-error histogram used in the fit.
-- ``minimum_counts``: bins with fewer events than this are skipped entirely
-  (left at the default initial guess rather than fit).
+- ``minimum_counts``: bins with fewer events than this are not fit. These
+  bins, and bins whose fit fails, get the median fitted beta (same spectral
+  index) and the alpha whose King median matches the bin's median angular
+  error. Empty bins keep the defaults: alpha from the whole sample's median
+  angular error and beta = 2.25.
 - ``remove_weight_outliers`` / ``weight_outlier_percentiles``: drop events
   with extreme weights (by sorted-index percentile, default ``[0, 95]``)
   before fitting, to keep a few outsized weights from destabilizing the fit.
@@ -168,7 +168,7 @@ bin.
   fitted alpha/beta grid, used later for interpolation over spectral index
   (see :class:`~kingmaker.wrapper.KingSpatialLikelihood` below).
 
-`fitting_demo.ipynb <https://github.com/mjlarson/kingmaker/blob/main/examples/fitting_demo.ipynb>`_
+`fitting_demo.ipynb <https://github.com/icecube/kingmaker/blob/main/examples/fitting_demo.ipynb>`_
     Fitting as a function of energy and declination, with diagnostic plots.
 
 .. _point-source-likelihood:
@@ -254,7 +254,7 @@ above:
   with identical events/sources is a cheap no-op, so it is safe to call once
   per trial unconditionally.
 
-`likelihood_demo.ipynb <https://github.com/mjlarson/kingmaker/blob/main/examples/likelihood_demo.ipynb>`_
+`likelihood_demo.ipynb <https://github.com/icecube/kingmaker/blob/main/examples/likelihood_demo.ipynb>`_
     Full walkthrough including event setup and spectral-index interpolation.
 
 .. _template-smearing:
@@ -313,6 +313,6 @@ spherical-harmonic expansion, avoiding a per-event real-space convolution.
   Increase density here if using ``"linear"`` interpolation and seeing
   visible discretization.
 
-`template_demo.ipynb <https://github.com/mjlarson/kingmaker/blob/main/examples/template_demo.ipynb>`_
+`template_demo.ipynb <https://github.com/icecube/kingmaker/blob/main/examples/template_demo.ipynb>`_
     Convolution of a Fermi-LAT diffuse template with the King PSF, including
     performance benchmarks against healpy's Gaussian smoothing.

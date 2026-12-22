@@ -1,16 +1,20 @@
 """
 Unit tests for kingmaker.utils.
 
-Covers angular_distance, meshgrid2d, offset_position, sample_with_extension, and _bin_index.
+Covers angular_distance, _pre_mask_and_distance, _trilinear, offset_position,
+sample_with_extension, and _bin_index.
 """
 
 import numpy as np
+import pytest
 from numpy.testing import assert_allclose
+from scipy.interpolate import interpn
 
 from kingmaker.utils import (
     _bin_index,
+    _pre_mask_and_distance,
+    _trilinear,
     angular_distance,
-    meshgrid2d,
     offset_position,
     sample_with_extension,
 )
@@ -73,50 +77,42 @@ class TestAngularDistance:
 
 
 # ---------------------------------------------------------------------------
-# meshgrid2d
+# _pre_mask_and_distance
 # ---------------------------------------------------------------------------
 
 
-class TestMeshgrid2d:
-    def test_output_shape(self):
-        a = np.array([1.0, 2.0, 3.0])
-        b = np.array([4.0, 5.0])
-        ga, gb = meshgrid2d(a, b)
-        assert ga.shape == (len(b), len(a))
-        assert gb.shape == (len(b), len(a))
+class TestPreMaskAndDistance:
+    @pytest.mark.parametrize(
+        "src_dec_deg, cutoff_deg", [(0, 100), (30, 60), (60, 30), (85, 10), (89, 5)]
+    )
+    def test_matches_brute_force(self, src_dec_deg, cutoff_deg):
+        rng = np.random.default_rng(0)
+        ra = rng.uniform(0, 2 * np.pi, 20_000)
+        dec = np.arcsin(rng.uniform(-1, 1, 20_000))
+        src_ra, src_dec = np.array([1.0]), np.radians([float(src_dec_deg)])
+        cutoff = np.radians(cutoff_deg)
+        rows, _, _ = _pre_mask_and_distance(ra, dec, src_ra, src_dec, cutoff)
+        expected = np.flatnonzero(angular_distance(src_ra[0], src_dec[0], ra, dec) < cutoff)
+        np.testing.assert_array_equal(rows, expected)
 
-    def test_a_values_constant_along_rows(self):
-        """Each row of ga should contain the same a value."""
-        a = np.array([1.0, 2.0, 3.0])
-        b = np.array([10.0, 20.0, 30.0, 40.0])
-        ga, _ = meshgrid2d(a, b)
-        for row in ga:
-            assert_allclose(row, a)
 
-    def test_b_values_constant_along_columns(self):
-        """Each column of gb should contain the same b value."""
-        a = np.array([1.0, 2.0, 3.0])
-        b = np.array([10.0, 20.0, 30.0, 40.0])
-        _, gb = meshgrid2d(a, b)
-        for col in gb.T:
-            assert_allclose(col, b)
-
-    def test_matches_numpy_meshgrid(self):
-        """Result should equal np.meshgrid(a, b) in 'xy' indexing."""
-        a = np.linspace(0, 1, 4)
-        b = np.linspace(0, 2, 5)
-        ga, gb = meshgrid2d(a, b)
-        np_a, np_b = np.meshgrid(a, b)
-        assert_allclose(ga, np_a)
-        assert_allclose(gb, np_b)
-
-    def test_dtype_preserved(self):
-        """Output dtype should match input dtype."""
-        a = np.array([1.0, 2.0], dtype=np.float32)
-        b = np.array([3.0, 4.0, 5.0], dtype=np.float32)
-        ga, gb = meshgrid2d(a, b)
-        assert ga.dtype == np.float32
-        assert gb.dtype == np.float32
+class TestTrilinear:
+    def test_matches_interpn(self):
+        rng = np.random.default_rng(1)
+        axes = [np.sort(rng.uniform(0, 1, n)) for n in (4, 5, 6)]
+        grid = rng.random((3, 4, 5, 6))
+        rows = rng.integers(0, 3, 1000)
+        x = [rng.uniform(a[0] - 0.1, a[-1] + 0.1, 1000) for a in axes]
+        for a, xi in zip(axes, x):
+            xi[:3] = a[[0, -1, 2]]  # edges and a node
+        result = _trilinear(grid, rows, *x, *axes)
+        expected = np.empty(1000)
+        for r in range(3):
+            sel = rows == r
+            expected[sel] = interpn(
+                axes, grid[r], np.column_stack(x)[sel], bounds_error=False, fill_value=0.0
+            )
+        assert_allclose(result, expected, rtol=1e-12, atol=1e-15)
 
 
 # ---------------------------------------------------------------------------
@@ -221,3 +217,7 @@ class TestBinIndex:
         edges = np.array([0.0, 1.0, 3.0])
         values = [-5.0, 0.0, 0.99, 1.0, 2.9, 3.0, 10.0]
         np.testing.assert_array_equal(_bin_index(edges, values), [0, 0, 0, 1, 1, 1, 1])
+
+    def test_nan_raises(self):
+        with pytest.raises(ValueError, match="NaN"):
+            _bin_index(np.array([0.0, 1.0, 3.0]), [0.5, np.nan])

@@ -12,7 +12,7 @@ import numpy as np
 import pytest
 
 from kingmaker.pdf import KingPDF
-from kingmaker.utils import _interp1d, angular_distance
+from kingmaker.utils import angular_distance
 from kingmaker.wrapper import KingSpatialLikelihood, _nearest_index
 
 SPECTRAL_INDICES = np.array([1.0, 2.0, 3.0])
@@ -47,6 +47,9 @@ def _make_likelihood(tmp_path, angular_cutoff=np.pi, **kwargs):
         alpha=ALPHA_VALUES,
         beta=BETA_VALUES,
         extension_grid=EXTENSION_GRID,
+        spectral_indices=SPECTRAL_INDICES,
+        requested_bin_counts=[3],
+        bin_with_weights=False,
     )
     return KingSpatialLikelihood(
         signal_events=np.empty(0),
@@ -74,6 +77,9 @@ def _make_multi_ext_likelihood(tmp_path, angular_cutoff=np.pi, extension_grid=No
         alpha=MULTI_EXT_ALPHA_VALUES,
         beta=MULTI_EXT_BETA_VALUES,
         extension_grid=MULTI_EXTENSION_GRID,
+        spectral_indices=SPECTRAL_INDICES,
+        requested_bin_counts=[3],
+        bin_with_weights=False,
     )
     return KingSpatialLikelihood(
         signal_events=np.empty(0),
@@ -150,7 +156,7 @@ class TestEvaluatePdfInterpolatedGamma:
         low = likelihood.evaluate_pdf(events, gamma=1.0).toarray().ravel()
         high = likelihood.evaluate_pdf(events, gamma=2.0).toarray().ravel()
 
-        expected = _interp1d(gamma, 1.0, 2.0, low, high)
+        expected = 0.5 * (low + high)
         np.testing.assert_allclose(result, expected, rtol=1e-10)
 
 
@@ -231,6 +237,23 @@ class TestMultipleSources:
         assert dense[3, 0] == 0.0 and dense[3, 1] == 0.0
 
 
+class TestGetAlphaBeta:
+    def test_returns_every_event(self, tmp_path):
+        likelihood = _make_likelihood(tmp_path, angular_cutoff=np.radians(1.0))
+        events = _make_events(4, np.random.default_rng(18))
+        alpha, _ = likelihood.get_alpha_beta(events)
+        assert alpha.shape == (len(SPECTRAL_INDICES), 12)
+        likelihood.set_events(events, source_ras=np.array([np.pi]), source_decs=np.array([0.0]))
+        alpha, _ = likelihood.get_alpha_beta(events)
+        assert alpha.shape == (len(SPECTRAL_INDICES), 12)
+
+    def test_gamma_lookup_needs_events_or_both_params(self, likelihood):
+        with pytest.raises(ValueError, match="events"):
+            likelihood.get_alpha_beta_gamma(2.0)
+        with pytest.raises(ValueError, match="same length"):
+            likelihood.get_alpha_beta_gamma(2.0, alpha=np.ones((len(SPECTRAL_INDICES), 2)))
+
+
 class TestGetAlphaBetaGammaExact:
     def test_exact_gamma_matches_direct_lookup(self, likelihood):
         rng = np.random.default_rng(2)
@@ -245,14 +268,6 @@ class TestGetAlphaBetaGammaExact:
 
 
 class TestGetAlphaBetaGammaInterpolation:
-    """Regression test locking in the get_alpha_beta_gamma interpolation fix.
-
-    Before the fix, this raises TypeError (missing the `gamma` argument to
-    _interp1d) -- this is dead code on the set_events hot path (which only
-    ever calls with an exact-matching gamma) but is part of the public,
-    documented API for direct callers.
-    """
-
     def test_interpolated_gamma(self, likelihood):
         rng = np.random.default_rng(3)
         events = _make_events(10, rng)
@@ -262,10 +277,101 @@ class TestGetAlphaBetaGammaInterpolation:
         gamma = 1.5  # between index 0 (gamma=1.0) and index 1 (gamma=2.0)
         alpha, beta = likelihood.get_alpha_beta_gamma(gamma, alpha=all_alpha, beta=all_beta)
 
-        expected_alpha = _interp1d(gamma, 1.0, 2.0, all_alpha[0], all_alpha[1])
-        expected_beta = _interp1d(gamma, 1.0, 2.0, all_beta[0], all_beta[1])
-        np.testing.assert_allclose(alpha, expected_alpha, rtol=1e-10)
-        np.testing.assert_allclose(beta, expected_beta, rtol=1e-10)
+        np.testing.assert_allclose(alpha, 0.5 * (all_alpha[0] + all_alpha[1]), rtol=1e-10)
+        np.testing.assert_allclose(beta, 0.5 * (all_beta[0] + all_beta[1]), rtol=1e-10)
+
+
+class TestGammaRange:
+    @pytest.mark.parametrize("gamma", [0.5, 3.5])
+    def test_outside_spectral_indices_raises(self, likelihood, gamma):
+        events = _make_events(5, np.random.default_rng(4))
+        likelihood.set_events(events, source_ras=np.array([0.0]), source_decs=np.array([0.0]))
+        with pytest.raises(ValueError, match="outside"):
+            likelihood.evaluate_pdf(events, gamma=gamma)
+        with pytest.raises(ValueError, match="outside"):
+            likelihood.get_alpha_beta_gamma(gamma, events)
+
+    def test_single_spectral_index(self, tmp_path):
+        cache_path = tmp_path / "single_gamma.npz"
+        np.savez(
+            cache_path,
+            parametrization_bins=np.array({"aux": BIN_EDGES}, dtype=object),
+            alpha=ALPHA_VALUES[:, :1],
+            beta=BETA_VALUES[:, :1],
+            extension_grid=EXTENSION_GRID,
+            spectral_indices=[2.0],
+            requested_bin_counts=[3],
+            bin_with_weights=False,
+        )
+        likelihood = KingSpatialLikelihood(
+            signal_events=np.empty(0),
+            parametrization_bins={"aux": 3},
+            spectral_indices=[2.0],
+            cache_name=str(cache_path),
+        )
+        events = _make_events(5, np.random.default_rng(5))
+        likelihood.set_events(events, source_ras=np.array([0.0]), source_decs=np.array([0.0]))
+        assert likelihood.evaluate_pdf(events, gamma=2.0).nnz > 0
+
+    @pytest.mark.parametrize("indices", [[3.0, 2.0], [1.0, 3.0, 2.0], [2.0, 2.0]])
+    def test_non_increasing_spectral_indices_raise(self, tmp_path, indices):
+        with pytest.raises(ValueError, match="strictly increasing"):
+            KingSpatialLikelihood(
+                signal_events=np.empty(0),
+                parametrization_bins={"aux": 3},
+                spectral_indices=indices,
+                cache_name=str(tmp_path / "unused.npz"),
+            )
+
+
+class TestAngularCutoffValidation:
+    def test_invalid_cutoff_raises_before_fitting(self, tmp_path):
+        with pytest.raises(ValueError, match="angular_cutoff"):
+            KingSpatialLikelihood(
+                signal_events=np.empty(0),
+                parametrization_bins={"aux": 3},
+                angular_cutoff=2 * np.pi,
+                cache_name=str(tmp_path / "unused.npz"),
+            )
+
+
+class TestCacheValidation:
+    def _load(self, tmp_path, **kwargs):
+        params = {"parametrization_bins": {"aux": 3}, **kwargs}
+        return KingSpatialLikelihood(
+            signal_events=np.empty(0),
+            spectral_indices=SPECTRAL_INDICES,
+            cache_name=str(tmp_path / "king_cache.npz"),
+            **params,
+        )
+
+    @pytest.mark.parametrize(
+        "kwargs",
+        [
+            {"parametrization_bins": {"other": 3}},
+            {"parametrization_bins": {"aux": 4}},
+            {"parametrization_bins": {"aux": [0.0, 1.5, 3.0]}},
+            {"bin_with_weights": True},
+        ],
+    )
+    def test_mismatch_raises(self, likelihood, tmp_path, kwargs):
+        with pytest.raises(ValueError, match="Delete it and refit"):
+            self._load(tmp_path, **kwargs)
+
+    def test_matching_explicit_edges_load(self, likelihood, tmp_path):
+        self._load(tmp_path, parametrization_bins={"aux": BIN_EDGES})
+
+    def test_numpy_integer_bins_load(self, likelihood, tmp_path):
+        self._load(tmp_path, parametrization_bins={"aux": np.int64(3)})
+
+    @pytest.mark.parametrize("key", ["requested_bin_counts", "bin_with_weights"])
+    def test_missing_key_raises(self, likelihood, tmp_path, key):
+        cache = tmp_path / "king_cache.npz"
+        contents = dict(np.load(cache, allow_pickle=True))
+        del contents[key]
+        np.savez(cache, **contents)
+        with pytest.raises(ValueError, match=f"has no {key}"):
+            self._load(tmp_path)
 
 
 class TestSetEventsNoOp:
@@ -289,6 +395,19 @@ class TestEvaluatePdfMismatch:
         likelihood.set_events(events, source_ras=np.array([0.0]), source_decs=np.array([0.0]))
         with pytest.raises(RuntimeError):
             likelihood.evaluate_pdf(other_events, gamma=2.0)
+
+    def test_raises_on_one_changed_event(self, likelihood):
+        events = _make_events(10, np.random.default_rng(5))
+        likelihood.set_events(events, source_ras=np.array([0.0]), source_decs=np.array([0.0]))
+        other_events = events.copy()
+        other_events["ra"][1] += 0.1
+        with pytest.raises(RuntimeError):
+            likelihood.evaluate_pdf(other_events, gamma=2.0)
+
+    def test_equal_copy_matches(self, likelihood):
+        events = _make_events(10, np.random.default_rng(5))
+        likelihood.set_events(events, source_ras=np.array([0.0]), source_decs=np.array([0.0]))
+        likelihood.evaluate_pdf(events.copy(), gamma=2.0)
 
 
 class TestBufferReuseAcrossTrials:
@@ -377,6 +496,9 @@ class TestBinLookup:
             alpha=np.array([[[np.radians(0.5), np.radians(2.0)]] * 3]),
             beta=np.full((1, 3, 2), 2.5),
             extension_grid=np.array([0.0]),
+            spectral_indices=SPECTRAL_INDICES,
+            requested_bin_counts=[2],
+            bin_with_weights=False,
         )
         likelihood = KingSpatialLikelihood(
             signal_events=np.empty(0),
@@ -501,11 +623,11 @@ class TestSourceExtensions:
         np.savez(
             cache_path,
             parametrization_bins=np.array({"aux": BIN_EDGES}, dtype=object),
-            alpha=ALPHA_VALUES[0],
-            beta=BETA_VALUES[0],
+            alpha=ALPHA_VALUES[:, :, 0],
+            beta=BETA_VALUES[:, :, 0],
             extension_grid=np.array([0.0]),
         )
-        with pytest.raises(ValueError):
+        with pytest.raises(ValueError, match="dimensions"):
             KingSpatialLikelihood(
                 signal_events=np.empty(0),
                 parametrization_bins={"aux": 3},

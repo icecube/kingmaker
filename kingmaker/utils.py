@@ -1,72 +1,25 @@
+"""Angular distances, extension sampling, event pre-filtering and grid interpolation."""
+
+from typing import overload
+
 import numpy as np
 import numpy.typing as npt
-from numba import njit, prange
+from numba import njit
 
 from .distribution import _unnormalized_pdf
 
 
-@njit(cache=True)
-def _interp1d(x: float, xlow: float, xhigh: float, ylow: float, yhigh: float) -> float:
-    """
-    Perform 1D linear interpolation.
-
-    Parameters
-    ----------
-    x : float
-        Point at which to interpolate.
-    xlow : float
-        Lower x-coordinate of the interval.
-    xhigh : float
-        Upper x-coordinate of the interval.
-    ylow : float
-        Function value at xlow.
-    yhigh : float
-        Function value at xhigh.
-
-    Returns
-    -------
-    float
-        Linearly interpolated value at x.
-    """
-    return ylow + (yhigh - ylow) / (xhigh - xlow) * (x - xlow)
+@overload
+def angular_distance(src_ra: float, src_dec: float, ra: float, dec: float) -> float: ...
 
 
-@njit(cache=True)
-def _interp1d_order2(
-    x: float, xlow: float, xnearest: float, xhigh: float, ylow: float, ynearest: float, yhigh: float
-) -> float:
-    """
-    Perform 1D order-2 interpolation.
-
-    Parameters
-    ----------
-    x : float
-        Point at which to interpolate.
-    xlow : float
-        Lower x-coordinate of the interval.
-    xnearest : float
-        Nearest x-coordinate of the interval
-    xhigh : float
-        Upper x-coordinate of the interval.
-    ylow : float
-        Function value at xlow.
-    ynearest : float
-        Function value at xnearest.
-    yhigh : float
-        Function value at xhigh.
-
-    Returns
-    -------
-    float
-        Order-2 interpolated value at x.
-    """
-    # np.linalg.solve solves Ax = B. We'll use that
-    # to get the coefficients in y = a x**2 + b * x + c.
-    A = np.array([[xlow**2, xnearest**2, xhigh**2], [xlow, xnearest, xhigh], [1, 1, 1]])
-    B = np.array([ylow, ynearest, yhigh])
-    coeffs = np.linalg.solve(A, B)
-
-    return np.dot(coeffs, np.array([x**2, x, 1]))
+@overload
+def angular_distance(
+    src_ra: float | npt.NDArray[np.floating],
+    src_dec: float | npt.NDArray[np.floating],
+    ra: npt.NDArray[np.floating],
+    dec: float | npt.NDArray[np.floating],
+) -> npt.NDArray[np.floating]: ...
 
 
 @njit(cache=True)
@@ -77,7 +30,7 @@ def angular_distance(
     dec: float | npt.NDArray[np.floating],
 ) -> float | npt.NDArray[np.floating]:
     """
-    Calculate angular distance on the sphere using the haversine formula.
+    Calculate angular distance on the sphere using the spherical law of cosines.
 
     Computes the great-circle distance between celestial coordinates using
     spherical trigonometry.
@@ -103,7 +56,9 @@ def angular_distance(
 
 
 def _bin_index(edges: npt.ArrayLike, values: npt.ArrayLike) -> npt.NDArray[np.intp]:
-    """Index of the bin containing each value, clamped to the edge bins."""
+    """Index of the bin containing each value, clamped to the edge bins; ValueError on NaN."""
+    if np.isnan(values).any():
+        raise ValueError("Cannot assign NaN values to parametrization bins.")
     return np.clip(np.digitize(values, edges), 1, len(edges) - 1) - 1  # type: ignore[arg-type]
 
 
@@ -178,6 +133,14 @@ def sample_with_extension(
 
 
 @njit(cache=True)
+def _ra_half_width(dec: float, cutoff: float) -> float:
+    """Largest RA offset of any point within ``cutoff`` of a source at ``dec``."""
+    if cutoff >= np.pi / 2 - abs(dec):
+        return np.pi
+    return float(np.arcsin(np.sin(cutoff) / np.cos(dec)))
+
+
+@njit(cache=True)
 def _premask_events(
     ra_i: float,
     dec_i: float,
@@ -190,16 +153,15 @@ def _premask_events(
 
     A necessary but not sufficient condition for the event to be within
     `cutoff` of the source: it only rejects events outside a rectangular
-    (dec, RA) box, so callers still need the exact haversine distance for
-    events that pass. `ra_span` is the source's precomputed max RA offset
-    at `cutoff`, from `min(cutoff / max(cos(src_dec), sin(cutoff)), pi)`.
+    (dec, RA) box, so callers still need the exact angular distance for
+    events that pass. `ra_span` is the source's `_ra_half_width` at `cutoff`.
     """
     if abs(dec_i - src_dec) >= cutoff:
         return False
     ra_diff = abs(ra_i - src_ra)
     if ra_diff > np.pi:
         ra_diff = 2 * np.pi - ra_diff
-    return ra_diff < ra_span
+    return ra_diff <= ra_span
 
 
 @njit(cache=True)
@@ -210,7 +172,7 @@ def _pre_mask_and_distance(
     src_dec: npt.NDArray[np.floating],
     cutoff: float,
 ) -> tuple[npt.NDArray[np.intp], npt.NDArray[np.intp], npt.NDArray[np.float64]]:
-    """Rectangular pre-filter and haversine for one or more sources, returned ready
+    """Rectangular pre-filter and angular distances for one or more sources, returned ready
     for input into a sparse array.
 
     For every source, `_premask_events` rejects events outside a dec/RA
@@ -220,9 +182,9 @@ def _pre_mask_and_distance(
     10°, ~0.15% at 5°, per source). This uses two passes over all (event,
     source) pairs: the first counts pairs surviving `_premask_events` so the
     output arrays can be allocated at their exact size, and the second
-    evaluates the haversine only for those candidates, writing directly into
+    evaluates the distance only for those candidates, writing directly into
     the preallocated arrays. This keeps both the output size and the number
-    of haversine evaluations proportional to the number of surviving pairs
+    of distance evaluations proportional to the number of surviving pairs
     rather than to n_events * n_sources.
 
     Parameters
@@ -254,13 +216,9 @@ def _pre_mask_and_distance(
     sin_src_dec = np.sin(src_dec)
     ra_span = np.empty(n_src)
     for j in range(n_src):
-        ra_span[j] = min(cutoff / max(abs(cos_src_dec[j]), np.sin(cutoff)), np.pi)
+        ra_span[j] = _ra_half_width(src_dec[j], cutoff)
 
-    # First pass: count event-source pairs surviving the cheap box filter, so the
-    # output arrays below can be allocated at exactly that size. This count is an
-    # exact upper bound on the final number of pairs, not an approximation -- the
-    # box filter is a superset of the exact cutoff, so the second pass below still
-    # discards any pairs whose haversine distance lands outside the cutoff.
+    # Count box survivors (a superset of events within the cutoff angular distance) to size outputs.
     n_candidates = 0
     for i in range(n_events):
         ra_i = ra[i]
@@ -274,9 +232,7 @@ def _pre_mask_and_distance(
     distances = np.empty(n_candidates, dtype=np.float64)
     count = 0
 
-    # A second pass. This time, we have the correct sized output arrays, so we can
-    # filter events for each source, compute the angular distances, and write them
-    # to the output arrays.
+    # Keep pairs within cutoff.
     for i in range(n_events):
         ra_i = ra[i]
         dec_i = dec[i]
@@ -377,7 +333,7 @@ def _build_marginalized_grid(
 
     Iterates over (dec_true, alpha, beta), calling _marginalize_ra for each
     triple and storing results in the output array. The dec_true axis could
-    parallelized with prange, but this needs to wait until after numba provides
+    be parallelized with prange, but this needs to wait until after numba provides
     better support for limiting CPU usage.
 
     Parameters
@@ -409,12 +365,8 @@ def _build_marginalized_grid(
     n_delta_dec = len(signed_delta_dec_grid)
 
     grid = np.zeros((n_dec, n_alpha, n_beta, n_delta_dec))
-    for i in prange(n_dec):
-        # RA half-width of the cutoff circle around the source.
-        if angular_cutoff >= np.pi / 2 - abs(dec_true_grid[i]):
-            ra_max = np.pi
-        else:
-            ra_max = np.arcsin(np.sin(angular_cutoff) / np.cos(dec_true_grid[i]))
+    for i in range(n_dec):
+        ra_max = _ra_half_width(dec_true_grid[i], angular_cutoff)
         ra_scale = alpha_grid[0] / 2 / np.cos(dec_true_grid[i])
         ra_grid = ra_scale * np.sinh(np.linspace(0.0, np.arcsinh(ra_max / ra_scale), n_ra_bins + 1))
         for j in range(n_alpha):
@@ -432,33 +384,57 @@ def _build_marginalized_grid(
 
 
 @njit(cache=True)
-def meshgrid2d(
-    a: npt.NDArray[np.floating], b: npt.NDArray[np.floating]
-) -> tuple[npt.NDArray[np.floating], npt.NDArray[np.floating]]:
-    """
-    Create a 2D meshgrid from 1D coordinate arrays, compatible with numba JIT compilation.
+def _locate(axis: npt.NDArray[np.float64], x: float) -> tuple[int, float]:
+    """Lower node index and weight of ``x`` on ``axis``; index -1 if outside."""
+    if not axis[0] <= x <= axis[-1]:
+        return -1, 0.0
+    i = min(int(np.searchsorted(axis, x, side="right")) - 1, len(axis) - 2)
+    return i, (x - axis[i]) / (axis[i + 1] - axis[i])
 
-    Returns transposed grids in matrix indexing ('ij') convention.
+
+@njit(cache=True)
+def _trilinear(
+    grid: npt.NDArray[np.float64],
+    rows: npt.NDArray[np.intp],
+    x0: npt.NDArray[np.floating],
+    x1: npt.NDArray[np.floating],
+    x2: npt.NDArray[np.floating],
+    axis0: npt.NDArray[np.float64],
+    axis1: npt.NDArray[np.float64],
+    axis2: npt.NDArray[np.float64],
+) -> npt.NDArray[np.float64]:
+    """
+    Trilinear interpolation of ``grid[rows[n]]`` at ``(x0[n], x1[n], x2[n])``.
 
     Parameters
     ----------
-    a : ndarray
-        1D array of coordinates for first dimension.
-    b : ndarray
-        1D array of coordinates for second dimension.
+    grid : ndarray, shape (n_rows, len(axis0), len(axis1), len(axis2))
+        Values on the grid nodes.
+    rows : ndarray of int, shape (n,)
+        Row of ``grid`` for each query.
+    x0, x1, x2 : ndarray, shape (n,)
+        Query coordinates on ``axis0``, ``axis1`` and ``axis2``.
+    axis0, axis1, axis2 : ndarray
+        Ascending node coordinates, at least 2 each.
 
     Returns
     -------
-    grid_a : ndarray
-        2D grid of 'a' values with shape (len(b), len(a)).
-    grid_b : ndarray
-        2D grid of 'b' values with shape (len(b), len(a)).
+    ndarray, shape (n,)
+        Interpolated values; zero outside the axes.
     """
-    output_a = np.empty((len(a), len(b)), dtype=a.dtype)
-    output_b = np.empty((len(a), len(b)), dtype=b.dtype)
-
-    for i in range(len(a)):
-        output_a[i, :] = a[i]
-    for j in range(len(b)):
-        output_b[:, j] = b[j]
-    return output_a.T, output_b.T
+    result = np.zeros(len(rows))
+    for n in range(len(rows)):
+        i, wi = _locate(axis0, x0[n])
+        j, wj = _locate(axis1, x1[n])
+        k, wk = _locate(axis2, x2[n])
+        if i < 0 or j < 0 or k < 0:
+            continue
+        g = grid[rows[n]]
+        for di in range(2):
+            for dj in range(2):
+                for dk in range(2):
+                    weight = (
+                        (wi if di else 1 - wi) * (wj if dj else 1 - wj) * (wk if dk else 1 - wk)
+                    )
+                    result[n] += weight * g[i + di, j + dj, k + dk]
+    return result

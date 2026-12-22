@@ -6,22 +6,24 @@ build-backend = "setuptools.build_meta"
 name = 'kingmaker'
 description='A library for building and using King/Moffat distributions for point source analyses'
 readme = "README.md"
+requires-python = ">=3.12"
 authors= [ {name='Michael Larson', email='mlarson@icecube.wisc.edu'} ]
 dependencies = [
     'numpy>2',
     'scipy>1.15',
     'numba',
-    'matplotlib',
     'healpy',
     'tqdm',
 ]
 dynamic = ["version"]
 
 [project.optional-dependencies]
+plot = ["matplotlib"]
 dev = [
+  "matplotlib",
   "pre-commit",
   "ruff==0.16.10",
-  "mypy",
+  "mypy==2.5.0",
   "pytest",
   "pytest-cov",
   "sybil",
@@ -35,11 +37,14 @@ docs = [
 
 [project.urls]
 Documentation = "https://kingmaker.readthedocs.io/en/latest/"
-Source = "https://github.com/mjlarson/kingmaker/"
+Source = "https://github.com/icecube/kingmaker/"
 
 [tool.setuptools]
 packages=['kingmaker']
 zip-safe=false
+
+[tool.setuptools.dynamic]
+version = {attr = "kingmaker.__version__"}
 
 [tool.ruff]
 line-length = 100

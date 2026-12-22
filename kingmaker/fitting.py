@@ -1,11 +1,14 @@
-from typing import Any, cast
+"""Fit King PSF parameters to binned signal MC."""
+
+from collections.abc import Sequence
+from typing import Any
 
 import numpy as np
 import numpy.typing as npt
 from scipy.optimize import brentq, minimize
 from tqdm import tqdm
 
-from .distribution import _cdf_and_gradient
+from .distribution import _alpha_min, _beta_bounds, _cdf_and_gradient
 from .pdf import KingPDF
 from .utils import _bin_index, angular_distance, offset_position
 
@@ -28,15 +31,18 @@ class KingPSFFitter:
 
     Parameters
     ----------
-    signal_events : structured array
-        Numpy structured array containing signal MC events. Must include:
-        - 'ra', 'dec': reconstructed coordinates (radians)
-        - 'true_ra', 'true_dec': true coordinates (radians)
-        Additional fields can be used for parameterization binning.
+    signal_events : structured array or mapping of arrays
+        Signal MC events with fields:
+
+        - ``ra``, ``dec``: reconstructed coordinates (radians)
+        - ``true_ra_name``, ``true_dec_name``: true coordinates (radians)
+        - ``weight_field``, ``true_energy_name``: unless ``weight_field`` is None
+        - every key of ``parametrization_bins``
     parametrization_bins : dict
         Dictionary mapping observable names to bin edges or number of bins.
         Keys must correspond to fields in signal_events.
         Values can be:
+
         - int: number of equal-probability bins
         - array-like: explicit bin edges
     dpsi_nbins : int, optional
@@ -93,7 +99,7 @@ class KingPSFFitter:
 
     def __init__(
         self,
-        signal_events: npt.NDArray[Any],
+        signal_events: Any,
         parametrization_bins: dict[str, int | list | tuple | npt.NDArray],
         dpsi_nbins: int = 101,
         minimum_counts: int = 100,
@@ -103,7 +109,7 @@ class KingPSFFitter:
         true_ra_name: str = "trueRa",
         true_dec_name: str = "trueDec",
         true_energy_name: str = "trueE",
-        spectral_indices: list[float] | npt.NDArray[np.floating] | None = None,
+        spectral_indices: Sequence[float] | npt.NDArray[np.floating] | None = None,
         angular_cutoff: float = np.pi,
         extension_grid: list[float] | npt.NDArray[np.floating] | None = None,
         bin_with_weights: bool = False,
@@ -124,6 +130,7 @@ class KingPSFFitter:
             np.atleast_1d(spectral_indices) if spectral_indices is not None else np.array([2.0])
         )
         self.angular_cutoff = angular_cutoff
+        self._alpha_bounds = (np.nextafter(_alpha_min, np.pi), np.nextafter(angular_cutoff, 0))
 
         self.extension_grid = np.atleast_1d(
             np.asarray(extension_grid if extension_grid is not None else [0.0], dtype=np.float64)
@@ -143,6 +150,9 @@ class KingPSFFitter:
         # Validate and setup binning
         self._validate_fields(parametrization_bins)
         self.parametrization_bins = self._setup_bins(parametrization_bins)
+        self.requested_bin_counts = np.array(
+            [v if isinstance(v, (int, np.integer)) else 0 for v in parametrization_bins.values()]
+        )
         self.bin_names = list(self.parametrization_bins.keys())
         self.parametrization_shape = [len(bins) - 1 for bins in self.parametrization_bins.values()]
 
@@ -237,7 +247,7 @@ class KingPSFFitter:
 
         bins_dict = {}
         for key, val in parametrization_bins.items():
-            if isinstance(val, int):
+            if isinstance(val, (int, np.integer)):
                 # Create equal-probability bins
                 bins_dict[key] = self._get_percentile_bins(val, self.signal_events[key], weights)
             elif isinstance(val, (tuple, list, np.ndarray)):
@@ -348,6 +358,7 @@ class KingPSFFitter:
         -------
         dict
             Dictionary containing fit results with keys:
+
             - 'alpha': fit_alpha array
             - 'beta': fit_beta array
             - 'histograms': histogram values
@@ -356,7 +367,9 @@ class KingPSFFitter:
             - 'fit_quality': Anderson-Darling statistics
             - 'event_counts': number of events per bin
             - 'parametrization_bins': bin edges
+            - 'requested_bin_counts': integer bin specs in key order, 0 for explicit edges
             - 'extension_grid': the extension values fit
+            - 'spectral_indices': the spectral indices fit
             - 'bin_with_weights': whether bins used weighted percentiles
         """
         if rng is None:
@@ -379,7 +392,9 @@ class KingPSFFitter:
         n_skipped = 0
         dpsi_median = np.full(self.fit_alpha.shape, np.nan)
         total_bins = np.prod(self.parametrization_shape)
-        for bin_indices in tqdm(np.ndindex(*self.parametrization_shape), total=total_bins):
+        for bin_indices in tqdm(
+            np.ndindex(*self.parametrization_shape), total=total_bins, disable=not verbose
+        ):
             flat_idx = int(np.ravel_multi_index(bin_indices, tuple(self.parametrization_shape)))
             event_idx = self._event_sort_order[
                 self._bin_boundaries[flat_idx] : self._bin_boundaries[flat_idx + 1]
@@ -461,7 +476,9 @@ class KingPSFFitter:
             "fit_quality": self.fit_quality,
             "event_counts": self.event_counts,
             "parametrization_bins": self.parametrization_bins,  # type: ignore[dict-item]
+            "requested_bin_counts": self.requested_bin_counts,
             "extension_grid": self.extension_grid,
+            "spectral_indices": self.spectral_indices,
             "bin_with_weights": np.array(self.bin_with_weights),
         }
 
@@ -473,7 +490,8 @@ class KingPSFFitter:
         Parameters
         ----------
         dpsi_median : ndarray
-            Weighted median dpsi per bin, NaN for bins without events.
+            Weighted median dpsi per bin, NaN for bins without events or without
+            a positive, finite total weight.
 
         Returns
         -------
@@ -484,7 +502,7 @@ class KingPSFFitter:
         def residual(alpha, median, beta):
             return float(self.king_pdf.cdf(median, alpha, beta)) - 0.5
 
-        lo, hi = np.nextafter(1e-4, np.pi), np.nextafter(self.angular_cutoff, 0)
+        lo, hi = self._alpha_bounds
         n_filled = 0
         for ext_gamma in np.ndindex(*self.fit_alpha.shape[:2]):
             fitted = self.fit_quality[ext_gamma] > 0
@@ -571,7 +589,6 @@ class KingPSFFitter:
         # phase space parameter while we're here. We'll need
         # it in order to store the histograms as PDFs later.
         dpsi_bins = self._get_percentile_bins(self.dpsi_nbins, masked_dpsi, masked_weights)
-        dpsi_bins = np.unique(dpsi_bins)
         delta = -2 * np.pi * np.diff(np.cos(dpsi_bins))
         self.dpsi_bins[param_idx][: len(dpsi_bins)] = dpsi_bins
 
@@ -588,10 +605,7 @@ class KingPSFFitter:
         cdf_hist = np.cumsum(hist)
         n_eff = 1.0 / np.sum(masked_weights**2)
 
-        bounds = [
-            (np.nextafter(1e-4, np.pi), np.nextafter(self.angular_cutoff, 0)),
-            (1.01, 1000),
-        ]
+        bounds = [self._alpha_bounds, _beta_bounds]
 
         def fit(alpha0, beta0):
             return minimize(
@@ -608,7 +622,7 @@ class KingPSFFitter:
             alpha_median_guess * np.array([0.5, 0.75, 1.0, 1.5, 2.0]), *bounds[0]
         )
         beta_candidates = [1.25, 1.75, 2, 2.5, 4, 7, 9]
-        best_prescan, alpha_guess, beta_guess = None, alpha_median_guess, 2
+        best_prescan, alpha_guess, beta_guess = None, alpha_median_guess, 2.0
         for alpha in alpha_candidates:
             for beta in beta_candidates:
                 val = self._cdf_anderson_darling(cdf_hist, n_eff, dpsi_bins, alpha, beta)[0]
@@ -642,7 +656,9 @@ class KingPSFFitter:
 
         return False
 
-    def get_interpolator(self, gamma_index: int = 0, extension_index: int = 0) -> tuple[Any, Any]:
+    def get_interpolator(
+        self, gamma_index: int = 0, extension_index: int = 0, **kwargs: Any
+    ) -> tuple[Any, Any]:
         """
         Get an interpolator for fitted parameters at a given spectral index
         and extension.
@@ -653,40 +669,37 @@ class KingPSFFitter:
             Index of the spectral index to use. Default is 0.
         extension_index : int, optional
             Index into extension_grid to use. Default is 0.
+        **kwargs
+            Passed to :class:`scipy.interpolate.RegularGridInterpolator` on the
+            bin centers. Default ``method="nearest"`` approximates the per-bin
+            lookup in :class:`~kingmaker.wrapper.KingSpatialLikelihood`.
 
         Returns
         -------
         tuple
-            (alpha_interpolator, beta_interpolator) functions that interpolate
-            fitted parameters based on parameterization bin values.
+            (alpha_interpolator, beta_interpolator) functions of points with
+            shape (..., n_dims). Points are clamped to the outermost bin
+            centers first.
         """
         from scipy.interpolate import RegularGridInterpolator
 
-        # Get bin centers for each dimension
+        kwargs.setdefault("method", "nearest")
         bin_centers = []
         for key in self.bin_names:
             bins = self.parametrization_bins[key]
             centers = (bins[:-1] + bins[1:]) / 2
             bin_centers.append(centers)
+        lo = np.array([c[0] for c in bin_centers])
+        hi = np.array([c[-1] for c in bin_centers])
 
-        # Create interpolators
-        alpha_interp = RegularGridInterpolator(
-            tuple(bin_centers),
-            self.fit_alpha[extension_index, gamma_index],
-            method="linear",
-            bounds_error=False,
-            fill_value=self.fit_alpha[extension_index, gamma_index].mean(),
+        def clamped(values: npt.NDArray[np.floating]) -> Any:
+            interp = RegularGridInterpolator(tuple(bin_centers), values, **kwargs)
+            return lambda points: interp(np.clip(points, lo, hi))
+
+        return (
+            clamped(self.fit_alpha[extension_index, gamma_index]),
+            clamped(self.fit_beta[extension_index, gamma_index]),
         )
-
-        beta_interp = RegularGridInterpolator(
-            tuple(bin_centers),
-            self.fit_beta[extension_index, gamma_index],
-            method="linear",
-            bounds_error=False,
-            fill_value=self.fit_beta[extension_index, gamma_index].mean(),
-        )
-
-        return alpha_interp, beta_interp
 
     def plot_fit(
         self,
@@ -718,8 +731,7 @@ class KingPSFFitter:
 
         Notes
         -----
-        Requires matplotlib (not imported by default). This method will raise
-        ImportError if matplotlib is not available.
+        Requires matplotlib (the ``plot`` extra); raises ImportError without it.
         """
         import matplotlib.pyplot as plt
 
@@ -763,7 +775,7 @@ class KingPSFFitter:
         alpha = self.fit_alpha[param_idx]
         beta = self.fit_beta[param_idx]
         dpsi_fine = np.geomspace(1e-3 * alpha, hi.max(), 1000)
-        pdf_fit = cast(npt.NDArray[np.floating], self.king_pdf.pdf(dpsi_fine, alpha, beta))
+        pdf_fit = self.king_pdf.pdf(dpsi_fine, alpha, beta)
         ax.plot(np.degrees(dpsi_fine), pdf_fit, "-", linewidth=2, label="King Fit", color="blue")
 
         cdf_diff = self.king_pdf.cdf(hi, alpha, beta) - self.king_pdf.cdf(lo, alpha, beta)

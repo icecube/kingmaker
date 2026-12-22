@@ -54,6 +54,11 @@ class TestKingPDFInit:
         king = KingPDF(angular_cutoff=cutoff)
         assert king.angular_cutoff == cutoff
 
+    @pytest.mark.parametrize("cutoff", [0.0, -0.1, np.nextafter(np.pi, 4), 2 * np.pi, np.nan])
+    def test_invalid_cutoff_raises(self, cutoff):
+        with pytest.raises(ValueError, match="angular_cutoff"):
+            KingPDF(angular_cutoff=cutoff)
+
 
 # ---------------------------------------------------------------------------
 # PDF properties
@@ -82,22 +87,17 @@ class TestKingPDFEval:
         vals = king.pdf(theta, alpha, beta)
         assert np.all(np.diff(vals) <= 0)
 
-    @pytest.mark.parametrize("cutoff", CUTOFF_CASES)
+    @pytest.mark.parametrize("cutoff", CUTOFF_CASES[1:])  # nothing lies beyond pi
     def test_zero_beyond_cutoff(self, cutoff):
         king = KingPDF(angular_cutoff=cutoff)
         alpha, beta = np.radians(1.0), 2.0
         beyond = np.array([cutoff + 0.01, cutoff + 0.1, cutoff + 0.5])
-        beyond = beyond[(beyond > cutoff) & (beyond <= np.pi)]
-        if len(beyond) == 0:
-            pytest.skip("no points strictly beyond cutoff within the sphere")
         assert np.all(king.pdf(beyond, alpha, beta) == 0)
 
     @pytest.mark.parametrize("cutoff", [np.pi, 0.2])
     @pytest.mark.parametrize("alpha, beta", [PARAM_CASES[0], PARAM_CASES[2]])
     def test_normalizes_to_one(self, cutoff, alpha, beta):
         """2pi * integral of PDF * sin(theta) dtheta should equal 1."""
-        if alpha >= cutoff:
-            pytest.skip("alpha >= cutoff: most of the PDF is truncated")
         king = KingPDF(angular_cutoff=cutoff)
         integral = _sphere_integral(king, alpha, beta)
         assert_allclose(integral, 1.0, rtol=1e-3)
@@ -106,6 +106,28 @@ class TestKingPDFEval:
         king = KingPDF()
         val = king.pdf(np.radians(1.0), np.radians(1.0), 2.0)
         assert np.isfinite(val)
+
+    def test_integer_x_not_truncated(self):
+        king = KingPDF()
+        assert_allclose(king.pdf(0, 0.01, 2.0), king.pdf(0.0, 0.01, 2.0))
+        assert_allclose(king.cdf(np.array([0, 1]), 0.01, 2.0), king.cdf([0.0, 1.0], 0.01, 2.0))
+
+    def test_size_one_beyond_cutoff_returns_array(self):
+        king = KingPDF(angular_cutoff=0.1)
+        assert king.pdf(np.array([1.0]), 0.01, 2.0).shape == (1,)
+        assert king.cdf(np.array([1.0]), 0.01, 2.0).shape == (1,)
+
+    def test_invalid_params_raise_beyond_cutoff(self):
+        king = KingPDF(angular_cutoff=0.1)
+        with pytest.raises(ValueError):
+            king.pdf(1.0, -1.0, 2.0)
+        with pytest.raises(ValueError):
+            king.cdf(1.0, 0.01, 0.5)
+
+    @pytest.mark.parametrize("alpha, beta", [(np.nan, 2.0), (0.01, np.inf)])
+    def test_nonfinite_params_raise(self, alpha, beta):
+        with pytest.raises(ValueError, match="finite"):
+            KingPDF().pdf(0.0, alpha, beta)
 
     def test_broadcasting_alpha_array(self):
         """Evaluate PDF at one angle with multiple alpha values."""
@@ -303,6 +325,18 @@ class TestKingPDFEvaluate:
         second = king.evaluate(src_ras, src_decs, ev_ras, ev_decs, alpha, beta, mask=first)
         assert_allclose(first.toarray(), second.toarray(), rtol=1e-12)
 
+    def test_mask_keeps_zero_valued_pairs(self, king):
+        src = np.array([0.0])
+        ev_ras, ev_decs = np.zeros(2), np.radians([0.0, 5.0])
+        first = king.evaluate(
+            src, src, ev_ras, ev_decs, np.radians([0.05, 0.05]), np.full(2, 1000.0)
+        )
+        assert first.nnz == 2 and first[1, 0] == 0
+        second = king.evaluate(
+            src, src, ev_ras, ev_decs, np.radians([5.0, 5.0]), np.full(2, 2.0), mask=first
+        )
+        assert second[1, 0] > 0
+
 
 # ---------------------------------------------------------------------------
 # MarginalizedKingPDF
@@ -312,7 +346,7 @@ class TestKingPDFEvaluate:
 @pytest.fixture(scope="module")
 def mkpdf():
     return MarginalizedKingPDF(
-        source_declination=np.radians(np.linspace(-80, 80, 21)),
+        source_declination=np.radians([-10.0, 0.0, 10.0, 20.0]),
         angular_cutoff=np.radians(10.0),
     )
 
@@ -361,6 +395,16 @@ class TestMarginalizedKingPDFInit:
         )
         assert np.all(np.diff(mkpdf.source_declination) >= 0)
 
+    def test_duplicate_source_declinations_dropped(self):
+        mkpdf = MarginalizedKingPDF(
+            source_declination=np.radians([10.0, 10.0]),
+            angular_cutoff=np.radians(10.0),
+            points_alpha=np.radians([1.0, 2.0]),
+            points_beta=np.array([2.0, 3.0]),
+        )
+        assert mkpdf._grid.shape[0] == 1
+        assert mkpdf.pdf(np.radians([10.0]), np.radians(1.0), 2.0, np.radians(10.0))[0] > 0
+
     def test_custom_grid_sizes_respected(self):
         mkpdf = MarginalizedKingPDF(
             source_declination=np.radians([0.0]),
@@ -383,6 +427,18 @@ class TestMarginalizedKingPDFInit:
                 source_declination=np.radians([0.0]),
                 points_beta=np.array([0.5, 1.0, 2.0]),
             )
+
+    @pytest.mark.parametrize(
+        "kwargs",
+        [
+            {"points_alpha": np.radians([1.0])},
+            {"points_beta": np.array([2.0])},
+            {"n_signed_delta_dec": 1},
+        ],
+    )
+    def test_single_point_axis_raises(self, kwargs):
+        with pytest.raises(ValueError, match="at least 2"):
+            MarginalizedKingPDF(source_declination=[0.0], **kwargs)
 
 
 class TestMarginalizedKingPDFPdf:
@@ -507,6 +563,19 @@ class TestMarginalizedKingPDFEvaluate:
         second = mkpdf.evaluate(source_decs, event_decs, alpha, beta, mask=first)
         assert_allclose(first.toarray(), second.toarray(), rtol=1e-12)
 
+    def test_mask_keeps_zero_valued_pairs(self):
+        mkpdf = MarginalizedKingPDF(
+            source_declination=[0.0],
+            angular_cutoff=np.radians(10.0),
+            points_alpha=np.radians([0.05, 5.0]),
+            points_beta=np.array([2.0, 1000.0]),
+        )
+        src, ev_decs = np.array([0.0]), np.radians([0.0, 5.0])
+        first = mkpdf.evaluate(src, ev_decs, np.radians([0.05, 0.05]), np.full(2, 1000.0))
+        assert first.nnz == 2 and first[1, 0] == 0
+        second = mkpdf.evaluate(src, ev_decs, np.radians([5.0, 5.0]), np.full(2, 2.0), mask=first)
+        assert second[1, 0] > 0
+
 
 @pytest.fixture(scope="module")
 def narrow_mkpdf():
@@ -575,3 +644,11 @@ class TestMarginalizedKingPDFClamping:
                 narrow_mkpdf.pdf(x, alpha, beta, 0.0)
             with pytest.raises(ValueError):
                 narrow_mkpdf.evaluate(np.array([0.0]), x, np.full(2, alpha), np.full(2, beta))
+
+    def test_untabulated_source_dec_raises(self, narrow_mkpdf):
+        x = np.radians([0.0, 1.0])
+        alpha, beta = np.full(2, np.radians(1.5)), np.full(2, 2.5)
+        with pytest.raises(ValueError, match="source_declination"):
+            narrow_mkpdf.pdf(x, alpha, beta, np.radians(1.0))
+        with pytest.raises(ValueError, match="source_declination"):
+            narrow_mkpdf.evaluate(np.array([0.0, np.radians(1.0)]), x, alpha, beta)

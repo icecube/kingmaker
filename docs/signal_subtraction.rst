@@ -193,7 +193,7 @@ declinations, and returns a :class:`scipy.sparse.csr_array` of shape
 
    rng = np.random.default_rng(42)
    n_events = 5000
-   n_sources = 200
+   n_sources = 20
 
    source_decs = np.radians(np.linspace(-80, 80, n_sources))
 
@@ -214,7 +214,7 @@ declinations, and returns a :class:`scipy.sparse.csr_array` of shape
    print(f"Sparsity      : {1 - pdf_sparse.nnz / (n_events * n_sources):.3%}")
 
    # Extract the column for one source as a dense array:
-   source_index = 100
+   source_index = 10
    pdf_for_source = pdf_sparse[:, source_index].toarray().ravel()
    print(f"Max RA-averaged PDF for source {source_index}: {pdf_for_source.max():.4f} sr⁻¹")
 

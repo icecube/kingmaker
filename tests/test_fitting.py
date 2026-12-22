@@ -18,10 +18,10 @@ import kingmaker.fitting as fitting_module
 from kingmaker.fitting import KingPSFFitter
 from kingmaker.pdf import KingPDF
 from kingmaker.utils import angular_distance
+from kingmaker.wrapper import KingSpatialLikelihood
 
 RNG_SEED = 42
 
-# One shared PDF instance to avoid re-building the 200×200 norm grid per test.
 _KING_PDF = KingPDF()
 
 
@@ -66,7 +66,8 @@ class TestKingPSFFitterStructure:
     """KingPSFFitter should report the correct bin structure after construction."""
 
     @pytest.fixture(scope="class")
-    def fitter(self):
+    @classmethod
+    def fitter(cls):
         rng = np.random.default_rng(RNG_SEED)
         aux_vals = rng.uniform(0, 1, 3000)
         events = _make_events(3000, np.radians(1.0), 2.5, "aux", aux_vals, rng)
@@ -103,6 +104,12 @@ class TestKingPSFFitterStructure:
             minimum_counts=100,
             weight_field=None,
         )
+        assert fitter.parametrization_shape == [4]
+
+    def test_numpy_integer_bin_count(self):
+        rng = np.random.default_rng(RNG_SEED)
+        events = _make_events(3000, np.radians(1.0), 2.5, "aux", rng.uniform(0, 1, 3000), rng)
+        fitter = KingPSFFitter(events, parametrization_bins={"aux": np.int64(4)}, weight_field=None)
         assert fitter.parametrization_shape == [4]
 
     def test_percentile_bins_with_repeated_values_are_strictly_increasing(self):
@@ -149,6 +156,38 @@ class TestKingPSFFitterStructure:
         np.savez(tmp_path / "cache.npz", **fitter.fit_all_bins(verbose=False))
         assert np.load(tmp_path / "cache.npz")["bin_with_weights"]
 
+    def test_cache_round_trip_through_likelihood(self, tmp_path):
+        rng = np.random.default_rng(RNG_SEED)
+        events = _make_events(500, np.radians(1.0), 2.5, "aux", np.zeros(500), rng)
+        kwargs = {
+            "parametrization_bins": {"aux": [-1.0, 1.0]},
+            "spectral_indices": [2.0],
+            "weight_field": None,
+            "cache_name": str(tmp_path / "cache.npz"),
+        }
+        fitted = KingSpatialLikelihood(events, **kwargs)
+        loaded = KingSpatialLikelihood(events, **kwargs)
+        assert_allclose(loaded.alpha_values, fitted.alpha_values)
+        with pytest.raises(ValueError, match="spectral_indices"):
+            KingSpatialLikelihood(events, **{**kwargs, "spectral_indices": [3.0]})
+
+    def test_cache_checks_requested_bin_count(self, tmp_path):
+        rng = np.random.default_rng(RNG_SEED)
+        aux_vals = rng.integers(0, 2, 500).astype(float)
+        events = _make_events(500, np.radians(1.0), 2.5, "aux", aux_vals, rng)
+        kwargs = {
+            "parametrization_bins": {"aux": 4},
+            "spectral_indices": [2.0],
+            "weight_field": None,
+            "cache_name": str(tmp_path / "cache.npz"),
+            "verbose": False,
+        }
+        fitted = KingSpatialLikelihood(events, **kwargs)
+        assert len(fitted.parametrization_bins["aux"]) < 5  # duplicate edges dropped
+        KingSpatialLikelihood(events, **kwargs)
+        with pytest.raises(ValueError, match="Delete it and refit"):
+            KingSpatialLikelihood(events, **{**kwargs, "parametrization_bins": {"aux": 3}})
+
     def test_missing_energy_field_raises(self):
         rng = np.random.default_rng(RNG_SEED)
         events = _make_events(500, np.radians(1.0), 2.5, "ow", np.ones(500), rng)
@@ -168,6 +207,13 @@ class TestKingPSFFitterStructure:
         fitter.fit_all_bins(verbose=True)
         assert "Fitted 4 bins, skipped 2 bins" in capsys.readouterr().out
 
+    def test_quiet_fit_prints_nothing(self, capsys):
+        rng = np.random.default_rng(RNG_SEED)
+        events = _make_events(500, np.radians(1.0), 2.5, "aux", np.zeros(500), rng)
+        fitter = KingPSFFitter(events, parametrization_bins={"aux": [-1.0, 1.0]}, weight_field=None)
+        fitter.fit_all_bins(verbose=False)
+        assert capsys.readouterr() == ("", "")
+
 
 # ---------------------------------------------------------------------------
 # Uncorrelated auxiliary parameter
@@ -181,7 +227,8 @@ class TestKingPSFFitterUncorrelated:
     """
 
     @pytest.fixture(scope="class")
-    def result(self):
+    @classmethod
+    def result(cls):
         rng = np.random.default_rng(RNG_SEED)
         alpha_true = np.radians(1.0)
         beta_true = 2.5
@@ -205,26 +252,26 @@ class TestKingPSFFitterUncorrelated:
         assert np.all(fitter.event_counts[0, 0] >= 100)
 
     def test_alpha_consistent_across_bins(self, result):
-        """Coefficient of variation of fitted alpha should be small (<30%)."""
+        """Coefficient of variation of fitted alpha should be small (<20%)."""
         fitter, _, _ = result
         alphas = fitter.fit_alpha[0, 0]
-        assert alphas.std() / alphas.mean() < 0.30
+        assert alphas.std() / alphas.mean() < 0.20
 
     def test_beta_consistent_across_bins(self, result):
-        """Coefficient of variation of fitted beta should be small (<30%)."""
+        """Coefficient of variation of fitted beta should be small (<20%)."""
         fitter, _, _ = result
         betas = fitter.fit_beta[0, 0]
-        assert betas.std() / betas.mean() < 0.30
+        assert betas.std() / betas.mean() < 0.20
 
     def test_mean_alpha_roughly_accurate(self, result):
-        """Mean fitted alpha should be within 30% of the true value."""
+        """Mean fitted alpha should be within 12% of the true value."""
         fitter, alpha_true, _ = result
-        assert_allclose(fitter.fit_alpha[0, 0].mean(), alpha_true, rtol=0.30)
+        assert_allclose(fitter.fit_alpha[0, 0].mean(), alpha_true, rtol=0.12)
 
     def test_mean_beta_roughly_accurate(self, result):
-        """Mean fitted beta should be within 40% of the true value."""
+        """Mean fitted beta should be within 15% of the true value."""
         fitter, _, beta_true = result
-        assert_allclose(fitter.fit_beta[0, 0].mean(), beta_true, rtol=0.40)
+        assert_allclose(fitter.fit_beta[0, 0].mean(), beta_true, rtol=0.15)
 
 
 # ---------------------------------------------------------------------------
@@ -246,12 +293,13 @@ class TestKingPSFFitterCorrelated:
     )
 
     @pytest.fixture(scope="class")
-    def result(self):
+    @classmethod
+    def result(cls):
         rng = np.random.default_rng(RNG_SEED)
         n_per_group = 2000
 
         groups = []
-        for alpha, beta, (e_lo, e_hi) in self._GROUP_PARAMS:
+        for alpha, beta, (e_lo, e_hi) in cls._GROUP_PARAMS:
             log10_e = rng.uniform(e_lo, e_hi, n_per_group)
             groups.append(_make_events(n_per_group, alpha, beta, "log10_energy", log10_e, rng))
         events = np.concatenate(groups)
@@ -280,16 +328,16 @@ class TestKingPSFFitterCorrelated:
         assert betas[0] < betas[1] < betas[2]
 
     def test_alpha_values_per_bin(self, result):
-        """Fitted alpha per bin should be within 40% of the true value."""
+        """Fitted alpha per bin should be within 15% of the true value."""
         alphas = result.fit_alpha[0, 0]
         for i, (alpha_true, _, _) in enumerate(self._GROUP_PARAMS):
-            assert_allclose(alphas[i], alpha_true, rtol=0.40, err_msg=f"bin {i}: alpha mismatch")
+            assert_allclose(alphas[i], alpha_true, rtol=0.15, err_msg=f"bin {i}: alpha mismatch")
 
     def test_beta_values_per_bin(self, result):
-        """Fitted beta per bin should be within 50% of the true value."""
+        """Fitted beta per bin should be within 35% of the true value."""
         betas = result.fit_beta[0, 0]
         for i, (_, beta_true, _) in enumerate(self._GROUP_PARAMS):
-            assert_allclose(betas[i], beta_true, rtol=0.50, err_msg=f"bin {i}: beta mismatch")
+            assert_allclose(betas[i], beta_true, rtol=0.35, err_msg=f"bin {i}: beta mismatch")
 
 
 # ---------------------------------------------------------------------------
@@ -368,7 +416,7 @@ class TestKingPSFFitterExtensionGrid:
         )
         assert_allclose(fitter.extension_grid, [0.0, np.radians(1.0), np.radians(2.0)])
 
-    def test_get_interpolator_fill_value_indices(self):
+    def test_get_interpolator_clamps_to_edge_bins(self):
         rng = np.random.default_rng(RNG_SEED)
         events = _make_events(500, np.radians(1.0), 2.5, "aux", rng.uniform(-1, 1, 500), rng)
         fitter = KingPSFFitter(
@@ -380,8 +428,11 @@ class TestKingPSFFitterExtensionGrid:
             extension_grid=[0.0, np.radians(1.0)],
         )
         fitter.fit_beta = np.arange(8.0).reshape(2, 2, 2)
-        _, beta_interp = fitter.get_interpolator(gamma_index=1, extension_index=1)
-        assert_allclose(beta_interp([5.0]), fitter.fit_beta[1, 1].mean())
+        points = [[-5.0], [-0.2], [0.2], [5.0]]
+        _, nearest = fitter.get_interpolator(gamma_index=1, extension_index=1)
+        _, linear = fitter.get_interpolator(gamma_index=1, extension_index=1, method="linear")
+        assert_allclose(nearest(points), [6.0, 6.0, 7.0, 7.0])
+        assert_allclose(linear(points), [6.0, 6.3, 6.7, 7.0])
 
     def test_fallback_alpha_grows_with_extension(self):
         rng = np.random.default_rng(RNG_SEED)
@@ -425,6 +476,19 @@ class TestKingPSFFitterExtensionGrid:
         assert beta == fitter.fit_beta[0, 0, 0]
         assert_allclose(fitter.king_pdf.cdf(np.sort(dpsi)[24], alpha, beta), 0.5)
 
+    def test_zero_weight_unfit_bin_keeps_fallback(self):
+        rng = np.random.default_rng(RNG_SEED)
+        aux = np.r_[np.zeros(3000), np.ones(50)]
+        events = _make_events(3050, np.radians(1.0), 2.5, "aux", aux, rng)
+        events = append_fields(events, ["ow", "trueE"], [1.0 - aux, np.ones(3050)], usemask=False)
+        fitter = KingPSFFitter(
+            events, parametrization_bins={"aux": [-0.5, 0.5, 1.5]}, minimum_counts=100
+        )
+        fitter.fit_all_bins(verbose=False)
+        assert fitter.fit_quality[0, 0, 0] > 0
+        assert fitter.fit_alpha[0, 0, 1] == fitter._alpha_guess
+        assert fitter.fit_beta[0, 0, 1] == 2.25
+
     def test_extension_fit_independent_of_grid(self):
         rng = np.random.default_rng(RNG_SEED)
         events = _make_events(5000, np.radians(1.0), 2.5, "aux", np.zeros(5000), rng)
@@ -442,7 +506,8 @@ class TestKingPSFFitterExtensionGrid:
         np.testing.assert_array_equal(results[0]["beta"][-1], results[1]["beta"][-1])
 
     @pytest.fixture(scope="class")
-    def multi_ext_result(self):
+    @classmethod
+    def multi_ext_result(cls):
         rng = np.random.default_rng(RNG_SEED)
         alpha_true, beta_true = np.radians(1.0), 2.5
         n = 100_000
@@ -475,8 +540,8 @@ class TestKingPSFFitterExtensionGrid:
     def test_zero_extension_recovers_point_source_fit(self, multi_ext_result):
         """extension=0 should reproduce the un-smeared point-source fit."""
         result, alpha_true, beta_true, _ = multi_ext_result
-        assert_allclose(result["alpha"][0, 0, 0], alpha_true, rtol=0.1)
-        assert_allclose(result["beta"][0, 0, 0], beta_true, rtol=0.2)
+        assert_allclose(result["alpha"][0, 0, 0], alpha_true, rtol=0.02)
+        assert_allclose(result["beta"][0, 0, 0], beta_true, rtol=0.03)
 
     def test_alpha_increases_with_extension(self, multi_ext_result):
         """A wider source extension should widen the fitted PSF."""

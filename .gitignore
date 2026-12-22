@@ -39,6 +39,7 @@ htmlcov/
 .cache
 nosetests.xml
 coverage.xml
+junit.xml
 *.cover
 *.py,cover
 .hypothesis/
@@ -98,3 +99,13 @@ dmypy.json
 # OS
 .DS_Store
 Thumbs.db
+
+# docs
+docs/generated/
+docs/_build/
+
+# Written by examples/fitting_demo.ipynb
+examples/king_fits/
+
+# Source of examples/fermi_data/template_dif.npy; see examples/template_demo.ipynb
+examples/fermi_data.tar.gz

@@ -1,7 +1,7 @@
 # kingmaker
 
-![Tests](https://github.com/USERNAME/kingmaker/actions/workflows/tests.yml/badge.svg)
-[![codecov](https://codecov.io/gh/USERNAME/kingmaker/branch/main/graph/badge.svg)](https://codecov.io/gh/USERNAME/kingmaker)
+![Tests](https://github.com/icecube/kingmaker/actions/workflows/ci.yml/badge.svg)
+[![codecov](https://codecov.io/gh/icecube/kingmaker/branch/main/graph/badge.svg)](https://codecov.io/gh/icecube/kingmaker)
 ![Python](https://img.shields.io/badge/python-3.12%2B-blue)
 
 A Python library for working with King/Moffat distributions for modeling point spread functions (PSFs) in high-energy astrophysics.
@@ -46,7 +46,7 @@ This package implements the King/Moffat distribution on a sphere. The current im
 Install directly from the repository:
 
 ```bash
-git clone git@github.com/mjlarson/kingmaker.git
+git clone git@github.com:icecube/kingmaker.git
 pip install ./kingmaker
 ```
 
@@ -56,8 +56,12 @@ Core dependencies:
 - `numpy` - Array operations
 - `scipy` - Optimization and interpolation
 - `numba` - JIT compilation for performance
-- `matplotlib` - Plotting and visualization used in example scripts
 - `healpy` - Spherical harmonic operations
+- `tqdm` - Fit progress bars
+
+Optional:
+- `matplotlib` - `KingPSFFitter.plot_fit` and the example notebooks; install with
+  `pip install "./kingmaker[plot]"`
 
 ## Usage
 
@@ -95,8 +99,9 @@ Fit King distribution parameters to simulated signal events as a function of an 
 from kingmaker.fitting import KingPSFFitter
 import numpy as np
 
-# Load your signal MC events (structured array)
-# Must contain: 'ra', 'dec', 'trueRa', 'trueDec'
+# Load your signal MC events (structured array). Must contain 'ra', 'dec',
+# 'trueRa', 'trueDec', the binning fields, and 'ow' and 'trueE' for spectral
+# weighting (pass weight_field=None for equal weights).
 signal_events = np.load('signal_mc.npy')
 
 # Define parameterization binning
@@ -120,14 +125,14 @@ fitter = KingPSFFitter(
 results = fitter.fit_all_bins(verbose=True)
 
 # Access fitted parameters
-alpha_fit = results['alpha']  # Shape: (n_gamma, n_energy, n_dec, n_sigma)
+alpha_fit = results['alpha']  # Shape: (n_extension, n_gamma, n_logE, n_dec, n_angErr)
 beta_fit = results['beta']
 
-# Get interpolators for continuous evaluation
-alpha_interp, beta_interp = fitter.get_interpolator(gamma_index=0)
+# Get interpolators for continuous evaluation (default method="nearest")
+alpha_interp, beta_interp = fitter.get_interpolator(gamma_index=0, method="linear")
 
 # Evaluate at arbitrary points
-test_point = np.array([[3.5, np.arcsin(0.0), np.radians(1.0)]])  # [logE, dec, sigma]
+test_point = np.array([[3.5, np.arcsin(0.0), np.radians(1.0)]])  # [logE, dec, angErr]
 alpha_value = alpha_interp(test_point)
 beta_value = beta_interp(test_point)
 ```
@@ -184,7 +189,8 @@ pdf_matrix_2 = mkpdf.evaluate(source_decs, ev_decs, alpha_evt, beta_evt, mask=pd
 ```
 
 `KingSpatialLikelihood` supports the RA-averaged path directly. Pass
-`enable_marginalization=True` and a source-declination array at construction;
+`enable_marginalization=True` and the source declinations at construction
+(they must match the `source_decs` later passed to `set_events`);
 `set_events` then precomputes one sparse matrix per spectral index so that
 `evaluate_marginalized_pdf` can interpolate in O(nnz) without additional grid
 lookups on each call:
@@ -192,7 +198,7 @@ lookups on each call:
 ```python
 from kingmaker.wrapper import KingSpatialLikelihood
 
-catalog_decs = np.radians(np.linspace(-60, 60, 13))
+src_ra, src_dec = 0.5, 0.2  # source position in radians
 
 wrapper = KingSpatialLikelihood(
     signal_events=signal_events,
@@ -201,7 +207,7 @@ wrapper = KingSpatialLikelihood(
     angular_cutoff=np.radians(10.0),
     cache_parameters=False,
     enable_marginalization=True,
-    marginalization_source_decs=catalog_decs,
+    marginalization_source_decs=np.array([src_dec]),
     marginalization_angular_cutoff=np.radians(10.0),
 )
 
@@ -214,7 +220,7 @@ wrapper.set_events(data_events, source_ras=np.array([src_ra]),
 pdf_matrix = wrapper.evaluate_pdf(data_events, gamma=2.0)
 pdf_values = pdf_matrix.toarray().ravel()
 
-# RA-averaged PDF (sr⁻¹): sparse (n_events, n_sources) matrix.
+# RA-averaged PDF (sr⁻¹): sparse (n_events, 1) matrix.
 pdf_sparse = wrapper.evaluate_marginalized_pdf(data_events, gamma=2.0)
 ```
 

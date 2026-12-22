@@ -1,4 +1,5 @@
-import logging
+"""King spatial likelihood built on fitted or cached King parameters."""
+
 from collections.abc import Sequence
 from os.path import exists
 from typing import Any
@@ -9,9 +10,7 @@ from scipy.sparse import csr_array
 
 from .fitting import KingPSFFitter
 from .pdf import KingPDF, MarginalizedKingPDF
-from .utils import _bin_index, _interp1d, _pre_mask_and_distance
-
-logger = logging.getLogger(__name__)
+from .utils import _bin_index, _pre_mask_and_distance
 
 
 def _nearest_index(centers, values):
@@ -23,30 +22,109 @@ def _nearest_index(centers, values):
 
 
 class KingSpatialLikelihood:
-    """Wrapper class to encapsulate King distribution functionality, including PDF evaluation and parameter fitting.
-    This class provides a unified interface for working with King distributions, allowing users to easily fit simulation
-    and evaluate the PDF over events for likelihood calculations.
+    """
+    King spatial PDF for likelihood analyses, with parameters fit once from signal MC.
 
-    Users create an instance of KingSpatialLikelihood by passing in parameters, binning, and simulated events. The
-    class then fits King distribution parameters using the requested parameter binning. From this point onward, users
-    only need to call either the "PDF" or "template" evaluation methods with their events to obtain likelihood values
-    for their analyses. These methods interpolate the fitted King distribution parameters per-event using the event's
-    observable parameters and the provided binning, and then evaluate the PDF or template-smoothed PDF at the event's
-    reconstructed equatorial position.
+    At construction, King alpha and beta are fit per parametrization bin,
+    spectral index and source extension, or loaded from ``cache_name``. Per
+    trial, :meth:`set_events` assigns each event its bin's parameters and
+    precomputes sparse PDF matrices; :meth:`evaluate_pdf` and
+    :meth:`evaluate_marginalized_pdf` interpolate them in spectral index.
+
+    Parameters
+    ----------
+    signal_events : structured array or mapping of arrays
+        Signal MC events with the fields listed in
+        :class:`~kingmaker.fitting.KingPSFFitter`. Only used when fitting, not
+        when parameters are loaded from ``cache_name``.
+    parametrization_bins : dict
+        Observable names mapped to a number of equal-probability bins (int) or
+        explicit bin edges. Events passed to :meth:`set_events` need these fields.
+    dpsi_nbins : int, optional
+        Number of angular error bins in each fit. Default is 101.
+    minimum_counts : int, optional
+        Minimum number of events required to fit a bin. See
+        :class:`~kingmaker.fitting.KingPSFFitter` for how other bins are
+        filled. Default is 100.
+    spectral_indices : sequence of float, optional
+        Spectral indices to fit at, strictly increasing. Evaluation at other
+        spectral indices within this range interpolates linearly. Default is
+        (1.0, 2.0, 3.0, 4.0).
+    angular_cutoff : float, optional
+        Maximum event-source separation in radians for :meth:`evaluate_pdf`;
+        the PDF is normalized within it. Fits always use pi. Default is pi.
+    cache_parameters : bool, optional
+        If True, load the fitted parameters from ``cache_name`` when it exists,
+        otherwise fit and save them there. Default is True.
+    cache_name : str, optional
+        Path of the ``.npz`` parameter cache. Default is
+        ``"./king_parameters_cache.npz"``.
+    remove_weight_outliers : bool, optional
+        If True, drop events with weights outside ``weight_outlier_percentiles``
+        in each bin before fitting. Default is True.
+    weight_outlier_percentiles : tuple of float, optional
+        Range of weight percentiles (0-100) kept in each bin, by sorted index
+        rather than cumulative weight. Default is (0, 95).
+    weight_field : str or None, optional
+        Field name for oneweight. If None, events are weighted equally.
+        Default is ``"ow"``.
+    true_ra_name : str, optional
+        Field name of the true right ascension in radians. Default is ``"trueRa"``.
+    true_dec_name : str, optional
+        Field name of the true declination in radians. Default is ``"trueDec"``.
+    true_energy_name : str, optional
+        Field name of the true energy. Default is ``"trueE"``.
+    enable_marginalization : bool, optional
+        If True, build a :class:`~kingmaker.pdf.MarginalizedKingPDF` for
+        :meth:`evaluate_marginalized_pdf`. Default is False.
+    marginalization_source_decs : ndarray, optional
+        Source declinations in radians. Required if ``enable_marginalization``
+        is True, and must match the ``source_decs`` passed to :meth:`set_events`.
+    marginalization_angular_cutoff : float, optional
+        Angular cutoff in radians for the marginalized PDF. Defaults to
+        ``angular_cutoff``.
+    marginalization_points_alpha : ndarray, optional
+        Alpha grid points in radians for the marginalized PDF. Default is that
+        of :class:`~kingmaker.pdf.MarginalizedKingPDF`.
+    marginalization_points_beta : ndarray, optional
+        Beta grid points for the marginalized PDF. Default is that of
+        :class:`~kingmaker.pdf.MarginalizedKingPDF`.
+    marginalization_n_signed_delta_dec : int, optional
+        Number of declination-offset grid points for the marginalized PDF.
+        Default is 200.
+    marginalization_n_ra_bins : int, optional
+        Number of RA integration intervals for the marginalized PDF. Default
+        is 100.
+    extension_grid : ndarray, optional
+        Source extensions (Gaussian sigma) in radians to fit at. Sources in
+        :meth:`set_events` use the nearest value. Default is [0.0], a point
+        source, or the cached grid.
+    bin_with_weights : bool, optional
+        If True, integer bin specifications use signal-weighted percentiles.
+        Default is False.
+    verbose : bool, optional
+        Print fit progress. Default is True.
+
+    Raises
+    ------
+    ValueError
+        If ``angular_cutoff`` or ``marginalization_angular_cutoff`` is not in
+        (0, pi], ``spectral_indices`` is not strictly increasing, the cache at
+        ``cache_name`` does not match the requested ``parametrization_bins``,
+        ``spectral_indices``, ``extension_grid`` or ``bin_with_weights``
+        (delete it and refit), or ``enable_marginalization`` is True without
+        ``marginalization_source_decs``.
     """
 
     # Configuration parameters
     parametrization_bins: dict[str, npt.NDArray[np.floating]]
     spectral_indices: npt.NDArray[np.floating]
-    angular_cutoff: float
-    cache_parameters: bool = True
-    cache_name: str = "king_parameters_cache.npz"
 
     king_pdf: KingPDF
 
     # Marginalized PDF (optional — enabled by passing marg_source_decs to __init__)
     mkpdf: MarginalizedKingPDF | None
-    _marg_source_decs: npt.NDArray[np.floating] | None
+    _marg_source_decs: npt.NDArray[np.floating]
     _marg_matrices: list[csr_array]
 
     # Source-level information
@@ -58,11 +136,7 @@ class KingSpatialLikelihood:
     # recalculate it every time we evaluate the PDF.
     events: Any | None = None
     event_distances: npt.NDArray[np.floating] | list[float]
-    map_index: npt.NDArray[np.integer] | list[int]
     _pdf_matrices: list[csr_array]
-
-    # General warning flags
-    multiple_source_warning_logged: bool = False
 
     def __init__(
         self,
@@ -76,7 +150,7 @@ class KingSpatialLikelihood:
         cache_name: str = "./king_parameters_cache.npz",
         remove_weight_outliers=True,
         weight_outlier_percentiles=(0, 95),
-        weight_field: str = "ow",
+        weight_field: str | None = "ow",
         true_ra_name: str = "trueRa",
         true_dec_name: str = "trueDec",
         true_energy_name: str = "trueE",
@@ -89,17 +163,25 @@ class KingSpatialLikelihood:
         marginalization_n_ra_bins: int = 100,
         extension_grid: npt.NDArray[np.floating] | None = None,
         bin_with_weights: bool = False,
+        verbose: bool = True,
     ):
         # Store some of the configuration parameters for this instance.
         # Note that we don't need to store the signal events, dpsi_nbins,
         # or minimum counts since they're only necessary for fitting during
-        # initialization andnot for later evaluation. We'll also be storing
+        # initialization and not for later evaluation. We'll also be storing
         # the parametrization bins later, since the user may have simply
         # passed in a number of bins instead of actual bin edges.
         self.spectral_indices = np.atleast_1d(spectral_indices)
+        if np.any(np.diff(self.spectral_indices) <= 0):
+            raise ValueError(
+                f"spectral_indices {self.spectral_indices} must be strictly increasing."
+            )
+
+        # Instantiate the PDF object.
+        self.king_pdf = KingPDF(angular_cutoff=angular_cutoff)
 
         # Set some default values for the event-level parameters.
-        self.event_distances, self.map_index = [], []
+        self.event_distances = []
         self._pdf_matrices: list[csr_array] = []
 
         # Obtain the King distribution parameters for all bins. If we're caching parameters
@@ -128,16 +210,13 @@ class KingSpatialLikelihood:
                 extension_grid=extension_grid,
                 bin_with_weights=bin_with_weights,
             )
-            fitted_parameters = fitter.fit_all_bins(verbose=True)
+            fitted_parameters = fitter.fit_all_bins(verbose=verbose)
             if cache_parameters and (cache_name is not None):
                 np.savez(cache_name, **fitted_parameters)  # type: ignore[arg-type]
 
         # Store the fitted parameters and bins for later interpolation during PDF evaluation.
-        self.parametrization_bins = fitted_parameters["parametrization_bins"]  # type: ignore[assignment]
-        try:
-            self.parametrization_bins.items()
-        except AttributeError:
-            self.parametrization_bins = self.parametrization_bins.item()
+        # A dict, or a 0-d object array from a cache.
+        self.parametrization_bins = np.asarray(fitted_parameters["parametrization_bins"]).item()
 
         self.keys = list(self.parametrization_bins.keys())
 
@@ -180,9 +259,42 @@ class KingSpatialLikelihood:
                 f"Cached alpha/beta have {self.alpha_values.ndim} dimensions, expected "
                 f"{expected_ndim} (extension, gamma, *bins). Delete {cache_name!r} and refit."
             )
-
-        # Instantiate the PDF object.
-        self.king_pdf = KingPDF(angular_cutoff=angular_cutoff)
+        cached_gammas = fitted_parameters.get("spectral_indices")
+        if cached_gammas is None or not np.array_equal(cached_gammas, self.spectral_indices):
+            raise ValueError(
+                f"Cache {cache_name!r} has spectral_indices {cached_gammas}, "
+                f"not {self.spectral_indices}. Delete it and refit."
+            )
+        if self.keys != list(parametrization_bins):
+            raise ValueError(
+                f"Cache {cache_name!r} has parametrization_bins keys {self.keys}, "
+                f"not {list(parametrization_bins)}. Delete it and refit."
+            )
+        if "requested_bin_counts" not in fitted_parameters:
+            raise ValueError(
+                f"Cache {cache_name!r} has no requested_bin_counts. Delete it and refit."
+            )
+        cached_counts = fitted_parameters["requested_bin_counts"]
+        for i, (key, spec) in enumerate(parametrization_bins.items()):
+            cached_edges = self.parametrization_bins[key]
+            if isinstance(spec, (int, np.integer)):
+                mismatch = cached_counts[i] != spec
+            else:
+                mismatch = np.shape(spec) != cached_edges.shape or not np.allclose(
+                    spec, cached_edges
+                )
+            if mismatch:
+                raise ValueError(
+                    f"Cache {cache_name!r} has {key} edges {cached_edges}, not {spec}. "
+                    "Delete it and refit."
+                )
+        if "bin_with_weights" not in fitted_parameters:
+            raise ValueError(f"Cache {cache_name!r} has no bin_with_weights. Delete it and refit.")
+        if bool(fitted_parameters["bin_with_weights"]) != bin_with_weights:
+            raise ValueError(
+                f"Cache {cache_name!r} has bin_with_weights={not bin_with_weights}. "
+                "Delete it and refit."
+            )
 
         # Precompute the normalization constant for every (gamma, bin) combination
         # on the fitted grid once at init. set_events looks up per-event norms from
@@ -191,7 +303,7 @@ class KingSpatialLikelihood:
 
         # Optionally build the RA-marginalized PDF for signal-subtraction likelihoods.
         self.mkpdf = None
-        self._marg_source_decs = None
+        self._marg_source_decs = np.empty(0)
         self._marg_matrices = []
         if enable_marginalization:
             if marginalization_source_decs is None:
@@ -218,20 +330,21 @@ class KingSpatialLikelihood:
             )
 
     def _events_match(self, events: npt.NDArray[Any]) -> bool:
+        """True if ``events`` has the positions last passed to :meth:`set_events`."""
         if self.events is None:
             return False
-        if events is None:
+        if events is None or events is self.events:
             return True
-        if len(self.events) != len(events):
-            return False
-        result = np.array_equal(self.events["ra"][::10], events["ra"][::10])
-        result &= np.array_equal(self.events["dec"][::10], events["dec"][::10])
-        return result
+        return bool(
+            len(self.events) == len(events)
+            and np.array_equal(self.events["ra"], events["ra"])
+            and np.array_equal(self.events["dec"], events["dec"])
+        )
 
     def _sources_match(
         self,
-        source_ras: npt.NDArray[Any],
-        source_decs: npt.NDArray[Any],
+        source_ras: npt.NDArray[Any] | None,
+        source_decs: npt.NDArray[Any] | None,
         source_extensions: npt.NDArray[Any] | None = None,
     ) -> bool:
         if self.source_ras is None:
@@ -302,21 +415,15 @@ class KingSpatialLikelihood:
             ``source_extensions`` has the wrong length or lies outside
             ``extension_grid``, or ``source_decs`` differ from
             ``marginalization_source_decs``.
-
-        Notes
-        -----
-        Support for multiple simultaneous sources is experimental and logs a
-        one-time warning; results should be checked carefully in that case.
         """
         if self._events_match(events) and self._sources_match(
             source_ras, source_decs, source_extensions
         ):
             return
 
-        # Make sure we have a matching number of source_ras and source_decs if we're given multiple sources.
         if (source_ras is None) and (source_decs is None):
             raise ValueError(
-                "No source_ras and source_decs were provided to the set_eventsfunction."
+                "No source_ras and source_decs were provided to the set_events function."
             )
         if (source_ras is None or source_decs is None) or (len(source_ras) != len(source_decs)):
             raise ValueError(
@@ -355,7 +462,7 @@ class KingSpatialLikelihood:
         ext_idx_per_source = _nearest_index(self.extension_grid, source_extensions)
 
         # Calculate the (event, source) angular distances via a single compiled
-        # pass that pre-filters on a dec/RA bounding box before the haversine,
+        # pass that pre-filters on a dec/RA bounding box before the exact distance,
         # returning only the (event, source) pairs within the cutoff.
         cutoff = self.king_pdf.angular_cutoff
         n_sources = len(source_ras)
@@ -380,7 +487,7 @@ class KingSpatialLikelihood:
         indptr = np.zeros(len(events) + 1, dtype=np.intp)
         np.cumsum(np.bincount(event_rows, minlength=len(events)), out=indptr[1:])
 
-        all_alpha, all_beta, all_norm = self._lookup_event_grid(events)
+        all_alpha, all_beta, all_norm = self._lookup_event_grid(events, self.event_mask)
         self._pdf_matrices = []
         for i in range(len(self.spectral_indices)):
             # Evaluate the King PDF directly using the precomputed per-bin norm.
@@ -401,7 +508,7 @@ class KingSpatialLikelihood:
             )
 
         if self.mkpdf is not None:
-            all_alpha_full, all_beta_full = self._lookup_all_events_grid(events)
+            all_alpha_full, all_beta_full, _ = self._lookup_event_grid(events)
 
             unique_ext = np.unique(ext_idx_per_source)
             group_source_idx = [np.flatnonzero(ext_idx_per_source == e) for e in unique_ext]
@@ -438,66 +545,52 @@ class KingSpatialLikelihood:
         self.events = events
         return
 
-    def _lookup_event_grid(self, events):
+    def _lookup_event_grid(self, events, mask=slice(None)):
         """
-        Bin lookup of alpha, beta, and norm for each (unmasked) event,
-        for every extension in extension_grid.
-
-        Shared by :meth:`get_alpha_beta` and :meth:`set_events` so the
-        bin index computation is only ever done once per call.
+        Fitted alpha, beta and norm for the events selected by ``mask``,
+        each of shape (n_extension, n_gamma, n_selected).
         """
         event_indices = tuple(
-            _bin_index(self.parametrization_bins[key], events[key][self.event_mask])
-            for key in self.keys
+            _bin_index(self.parametrization_bins[key], events[key][mask]) for key in self.keys
         )
-
         idx = (slice(None), slice(None), *event_indices)
         return self.alpha_values[idx], self.beta_values[idx], self.norm_values[idx]
-
-    def _lookup_all_events_grid(self, events):
-        """
-        Bin lookup of alpha and beta for every event, without applying
-        ``event_mask``, for every extension in extension_grid.
-
-        Used by :meth:`set_events` to supply per-event PSF parameters for
-        :meth:`MarginalizedKingPDF.evaluate`, which performs its own angular
-        masking internally and therefore needs parameters for the full event set.
-
-        Returns
-        -------
-        alpha : ndarray, shape (n_extension, n_gamma, n_events)
-        beta  : ndarray, shape (n_extension, n_gamma, n_events)
-        """
-        event_indices = tuple(
-            _bin_index(self.parametrization_bins[key], events[key]) for key in self.keys
-        )
-        idx = (slice(None), slice(None), *event_indices)
-        return self.alpha_values[idx], self.beta_values[idx]
 
     def get_alpha_beta(self, events, extension_index: int = 0):
         """
         Look up fitted alpha/beta parameters from the bin containing each event.
 
-        Used internally by :meth:`set_events`. Useful for inspecting the fitted
-        King parameters assigned to specific events.
-
         Parameters
         ----------
         events : structured array
             Events to look up. Must contain the fields referenced by
-            ``parametrization_bins``. Only events selected by the mask set in
-            the most recent :meth:`set_events` call are returned.
+            ``parametrization_bins``.
         extension_index : int, optional
             Index into ``extension_grid``. Default is 0.
+
         Returns
         -------
-        alpha : ndarray, shape (n_gamma, n_masked_events)
+        alpha : ndarray, shape (n_gamma, n_events)
             Fitted alpha values for each spectral index and event.
-        beta : ndarray, shape (n_gamma, n_masked_events)
+        beta : ndarray, shape (n_gamma, n_events)
             Fitted beta values for each spectral index and event.
         """
         alpha, beta, _ = self._lookup_event_grid(events)
         return alpha[extension_index], beta[extension_index]
+
+    def _gamma_bracket(self, gamma: float) -> tuple[int, int, float]:
+        """Indices of the spectral indices bracketing ``gamma`` and its interpolation weight."""
+        indices = self.spectral_indices
+        if not indices[0] <= gamma <= indices[-1]:
+            raise ValueError(
+                f"gamma={gamma} is outside the fitted spectral_indices "
+                f"[{indices[0]}, {indices[-1]}]."
+            )
+        hi = int(np.searchsorted(indices, gamma))
+        if indices[hi] == gamma:
+            return hi, hi, 0.0
+        lo = hi - 1
+        return lo, hi, float((gamma - indices[lo]) / (indices[hi] - indices[lo]))
 
     def get_alpha_beta_gamma(self, gamma, events=None, alpha=None, beta=None, extension_index=0):
         """
@@ -511,9 +604,8 @@ class KingSpatialLikelihood:
         Parameters
         ----------
         gamma : float
-            Spectral index at which to evaluate alpha/beta. Can be any value;
-            values outside the range of ``spectral_indices`` are extrapolated
-            from the nearest bracketing pair.
+            Spectral index at which to evaluate alpha/beta. Must lie within
+            the range of ``spectral_indices``.
         events : structured array, optional
             Events to look up alpha/beta for via :meth:`get_alpha_beta`. Only
             used if ``alpha``/``beta`` are not already provided.
@@ -532,29 +624,23 @@ class KingSpatialLikelihood:
             Alpha value(s) at the requested spectral index.
         beta_gamma : ndarray or float
             Beta value(s) at the requested spectral index.
+
+        Raises
+        ------
+        ValueError
+            If ``gamma`` is outside the range of ``spectral_indices``, neither
+            ``events`` nor ``alpha`` is given, or ``alpha`` and ``beta`` differ
+            in length.
         """
         if alpha is None:
-            assert events is not None
+            if events is None:
+                raise ValueError("Pass either events or alpha and beta.")
             alpha, beta = self.get_alpha_beta(events, extension_index)
-        assert len(alpha) == len(beta)
+        if beta is None or len(alpha) != len(beta):
+            raise ValueError("alpha and beta must be given together with the same length.")
 
-        # If we have this gamma, just return it. Make sure to use copy()
-        # so the caller doesn't get a reference into our array.
-        # searchsorted with side="left" returns the exact index of an exact match.
-        if gamma in self.spectral_indices:
-            gamma_idx = np.searchsorted(self.spectral_indices, gamma)
-            return alpha[gamma_idx].copy(), beta[gamma_idx].copy()
-
-        # Clamp so the bracketing pair is always within the stored range.
-        idx = np.clip(
-            np.searchsorted(self.spectral_indices, gamma) - 1, 0, len(self.spectral_indices) - 2
-        )
-        gamma_low, gamma_high = self.spectral_indices[idx], self.spectral_indices[idx + 1]
-
-        return (
-            _interp1d(gamma, gamma_low, gamma_high, alpha[idx], alpha[idx + 1]),
-            _interp1d(gamma, gamma_low, gamma_high, beta[idx], beta[idx + 1]),
-        )
+        i, j, t = self._gamma_bracket(gamma)
+        return (1 - t) * alpha[i] + t * alpha[j], (1 - t) * beta[i] + t * beta[j]
 
     def evaluate_pdf(self, events: npt.NDArray[Any], gamma: float = 2) -> csr_array:
         """
@@ -586,6 +672,8 @@ class KingSpatialLikelihood:
         RuntimeError
             If ``events`` does not match the events passed to the most recent
             call to :meth:`set_events`.
+        ValueError
+            If ``gamma`` is outside the range of ``spectral_indices``.
         """
         if not self._events_match(events):
             raise RuntimeError(
@@ -593,20 +681,10 @@ class KingSpatialLikelihood:
                 " Please ensure that you call set_events with the same events that you later pass into evaluate_pdf."
             )
 
-        idx = np.clip(
-            np.searchsorted(self.spectral_indices, gamma) - 1,
-            0,
-            len(self.spectral_indices) - 2,
-        )
-
-        gamma_low = self.spectral_indices[idx]
-        gamma_high = self.spectral_indices[idx + 1]
-        t = float(gamma - gamma_low) / float(gamma_high - gamma_low)
-        lo = self._pdf_matrices[idx]
-        hi = self._pdf_matrices[idx + 1]
-        # lo/hi share identical .indices/.indptr (built together in set_events), so
-        # the interpolated matrix can reuse them directly instead of paying for
-        # lo.copy()'s full deep copy just to overwrite its .data right after.
+        i, j, t = self._gamma_bracket(gamma)
+        lo = self._pdf_matrices[i]
+        hi = self._pdf_matrices[j]
+        # lo and hi share sparsity.
         data = (1.0 - t) * lo.data + t * hi.data
         return csr_array((data, lo.indices, lo.indptr), shape=lo.shape, copy=False)
 
@@ -636,9 +714,8 @@ class KingSpatialLikelihood:
         Returns
         -------
         csr_array, shape (n_events, n_sources)
-            Sparse marginalized PDF matrix. Zero entries correspond to
-            (event, source) pairs separated by more than the marginalization
-            angular cutoff.
+            Sparse marginalized PDF matrix. Pairs beyond the marginalization
+            angular cutoff are not stored.
 
         Raises
         ------
@@ -646,6 +723,8 @@ class KingSpatialLikelihood:
             If marginalization was not enabled at construction, if
             :meth:`set_events` has not been called, or if ``events`` does not
             match the cached event set.
+        ValueError
+            If ``gamma`` is outside the range of ``spectral_indices``.
         """
         if self.mkpdf is None:
             raise RuntimeError(
@@ -660,244 +739,9 @@ class KingSpatialLikelihood:
         if not self._marg_matrices:
             raise RuntimeError("No marginalized PDF matrices are cached. Call set_events first.")
 
-        idx = np.clip(
-            np.searchsorted(self.spectral_indices, gamma) - 1,
-            0,
-            len(self.spectral_indices) - 2,
-        )
-        gamma_low = self.spectral_indices[idx]
-        gamma_high = self.spectral_indices[idx + 1]
-        t = float(gamma - gamma_low) / float(gamma_high - gamma_low)
-
-        lo = self._marg_matrices[idx]
-        hi = self._marg_matrices[idx + 1]
-        # lo/hi share identical .indices/.indptr by construction (see set_events),
-        # so reuse them directly instead of lo.copy()'s full deep copy.
+        i, j, t = self._gamma_bracket(gamma)
+        lo = self._marg_matrices[i]
+        hi = self._marg_matrices[j]
+        # lo and hi share sparsity.
         data = (1.0 - t) * lo.data + t * hi.data
         return csr_array((data, lo.indices, lo.indptr), shape=lo.shape, copy=False)
-
-
-# class KingTemplateLikelihood:
-#     # Configuration parameters
-#     parametrization_bins: Dict[str, npt.NDArray[np.floating]]
-#     spectral_indices: npt.NDArray[np.floating]
-#     angular_cutoff: float
-#     cache_parameters: bool = True
-#     cache_name: str = "king_parameters_cache.npz"
-
-#     # Store an instance of the PDF class to use for evaluations. This will be
-#     # either a KingPDF for standard point source searches
-#     king_pdf: KingTemplatePDF
-
-#     # Source-level information
-#     skymap: npt.NDArray[np.floating]
-#     convolution_dtype: Any = np.float32
-#     convolution_alphas: npt.NDArray[np.floating]
-#     convolution_alphas: npt.NDArray[np.floating]
-#     convolved_skymaps: npt.NDArray[np.floating]
-
-#     # Have some place to cache the per-event information so we don't need to
-#     # recalculate it every time we evaluate the PDF.
-#     events: Optional[Any] = None
-#     event_convolution_indices = np.NDArray[np.integer]
-
-#     def __init__(
-#         self,
-#         skymap: npt.NDArray[np.floating],
-#         signal_events: npt.NDArray[Any],
-#         parametrization_bins: Dict[str, Union[int, List, Tuple, npt.NDArray]],
-#         convolution_nside : int = 128,
-#         convolution_alphas : Union[npt.NDArray, int] = 10,
-#         convolution_betas : Union[npt.NDArray, int] = 10,
-#         convolution_dtype : Any = np.float32,
-#         dpsi_nbins: int = 101,
-#         minimum_counts: int = 100,
-#         spectral_indices: Union[List[float], npt.NDArray[np.floating]] = [
-#             1.0,
-#             2.0,
-#             3.0,
-#             4.0,
-#         ],
-#         angular_cutoff: float = np.pi,
-#         cache_parameters: bool = True,
-#         cache_name: str = "./king_parameters_cache.npz",
-#         remove_weight_outliers=True,
-#         weight_outlier_percentiles=(0, 95),
-#         weight_field: str = "ow",
-#         true_ra_name: str = "trueRa",
-#         true_dec_name: str = "trueDec",
-#         true_energy_name: str = "trueE",
-#     ):
-#         # Store some of the configuration parameters for this instance.
-#         # Note that we don't need to store the signal events, dpsi_nbins,
-#         # or minimum counts since they're only necessary for fitting during
-#         # initialization andnot for later evaluation. We'll also be storing
-#         # the parametrization bins later, since the user may have simply
-#         # passed in a number of bins instead of actual bin edges.
-#         self.spectral_indices = np.atleast_1d(spectral_indices)
-
-#         # Set some default values for the event-level parameters.
-#         self.event_pvalue = {}
-
-#         # Obtain the King distribution parameters for all bins. If we're caching parameters
-#         # and a cache file exists, load from the cache instead of fitting. Otherwise,
-#         # run the fitter and potentially cache the results. Note that if we run the fitter,
-#         # we explicitly set the angular cutoff to pi: this is to ensure that we allow the
-#         # full histogram to be fit for each bin without artificially setting the PDF to 0
-#         # for some bins.
-#         fitted_parameters: Dict[str, npt.NDArray[np.floating]] = {}
-#         if cache_parameters and (cache_name is not None) and exists(cache_name):
-#             fitted_parameters_npz = np.load(cache_name, allow_pickle=True)
-#             for key in fitted_parameters_npz.files:
-#                 fitted_parameters[key] = fitted_parameters_npz[key]
-#         else:
-#             fitter = KingPSFFitter(
-#                 signal_events=signal_events,
-#                 parametrization_bins=parametrization_bins,
-#                 dpsi_nbins=dpsi_nbins,
-#                 minimum_counts=minimum_counts,
-#                 spectral_indices=spectral_indices,
-#                 angular_cutoff=np.pi,
-#                 remove_weight_outliers=remove_weight_outliers,
-#                 weight_outlier_percentiles=weight_outlier_percentiles,
-#                 weight_field=weight_field,
-#                 true_ra_name=true_ra_name,
-#                 true_dec_name=true_dec_name,
-#                 true_energy_name=true_energy_name,
-#             )
-#             fitted_parameters = fitter.fit_all_bins(verbose=True)
-#             if cache_parameters and (cache_name is not None):
-#                 np.savez(cache_name, **fitted_parameters)  # type: ignore[arg-type]
-
-#         # Store the fitted parameters and bins for later interpolation during PDF evaluation.
-#         self.parametrization_bins = fitted_parameters["parametrization_bins"]  # type: ignore[assignment]
-#         try:
-#             self.parametrization_bins.items()
-#         except AttributeError:
-#             self.parametrization_bins = self.parametrization_bins.item()
-
-#         # Extract the bin centers and keys for each event. The stored bins are
-#         # edges, but interpn requires coordinates matching the values shape.
-#         self.keys, self.bin_centers = [], []
-#         for key, edges in self.parametrization_bins.items():
-#             self.keys.append(key)
-#             self.bin_centers.append((edges[:-1] + edges[1:]) / 2)
-
-#         # And grab the fitted alpha/beta arrays
-#         self.alpha_values = fitted_parameters["alpha"]
-#         self.beta_values = fitted_parameters["beta"]
-
-#         # Instantiate the PDF object.
-#         self.king_pdf = KingTemplatePDF(angular_cutoff=angular_cutoff)
-#         self.convolution_nside = convolution_nside
-#         self.convolution_alphas = np.sort(convolution_alphas)
-#         self.convolution_betas = np.sort(convolution_betas)
-#         self.convolution_dtype = convolution_dtype
-
-#         # We can now take the alpha/beta bins from the fitter and directly convert them to
-#         # the correct indicies in convolution_alphas and convolution_betas.
-#         # TODO: Should these be nearest-neighbors instead of flooring?
-#         self.alpha_values_idx = np.searchsorted(self.convolution_alphas,
-#                                                 self.alpha_values) - 1
-#         self.beta_values_idx = np.searchsorted(self.convolution_betas,
-#                                                self.beta_values) - 1
-
-#         # We can also just do the convolutions now since we know the grid.
-#         shape = (len(self.alpha_values), len(self.beta_values), hp.nside2npix(self.convolution_nsize))
-
-#         # Warn the user if this is more than 1 GB...
-#         expected_size = np.prod(shape) * self.convolution_dtype().nbytes
-#         if expected_size / 1024**3 > 1:
-#             print(f"WARNING: Requested shape (gamma, alpha, beta, skymap) = {shape}"
-#                   f" with dtype {self.convolution_dtype}. This will give a total array"
-#                   f" size of {expected_size} GB.")
-#         if expected_size / 1024**3 > 4:
-#             raise MemoryError(f"Requested shape (gamma, alpha, beta, skymap) = {shape}"
-#                               f" with dtype {self.convlution_dtype} will have a total"
-#                               f" size of {expected_size}. This seems unreasonable, so"
-#                               " I'm kicking this back to you to reconsider.")
-
-#         self.convolved_skymaps = np.empty(shape, dtype=self.convolution_dtype)
-
-#         for index in np.nditer(shape[:-1]):
-#             i, j = index
-#             self.convolved_skymaps[i,j] = self.king_pdf.convolve_map(
-#                 self.alpha_values[i], self.beta_values[j])
-#         return
-
-#     def _events_match(self, events: npt.NDArray[Any]) -> bool:
-#         if self.events is None:
-#             return False
-#         if events is None:
-#             return True
-#         if len(self.events) != len(events):
-#             return False
-#         result = np.array_equal(self.events["ra"][::10], events["ra"][::10])
-#         result &= np.array_equal(self.events["dec"][::10], events["dec"][::10])
-#         return result
-
-#     def set_events(
-#         self,
-#         events: npt.NDArray[Any],
-#     ) -> None:
-#         """Calculate per-event pvalues for each spectral index by interpolating
-#         the King-convolved templates at the nearest parametrization bin for each event.
-#         """
-#         if self._events_match(events):
-#             return
-
-#         self.events = events
-
-#         # Make sure we have a matching number of source_ras and source_decs if we're given multiple sources.
-#         if (source_ras is None) and (source_decs is None):
-#             raise ValueError(
-#                 "No source_ras and source_decs were provided to the set_eventsfunction."
-#             )
-#         if (source_ras is None or source_decs is None) or (len(source_ras) != len(source_decs)):
-#             raise ValueError(
-#                 "The number of source_ras and source_decs must match. Please ensure "
-#                 "that these arrays have the same length when passing into set_events."
-#             )
-
-#         # Nearest-bin lookup. These map the events from their parametrization bins to
-#         # the correct healpix bins. We'll then do the gamma lookup later.
-#         def index(centers, values):
-#             i = np.searchsorted(centers, values).clip(1, len(centers) - 1)
-#             return np.where(values - centers[i - 1] < centers[i] - values, i - 1, i)
-
-#         event_indices = tuple(
-#             index(self.bin_centers[i], events[key][self.event_mask])
-#             for i, key in enumerate(self.keys)
-#         )
-
-#         self.event_convolution_indices = np.empty((len(self.spectral_indices),
-#                                                    len(self.events)), dtype=int)
-#         for i in range(len(self.spectral_indices)):
-#             .......................
-
-#         return
-
-
-#     def evaluate_pdf(self, events: npt.NDArray[Any], gamma: float = 2) -> npt.NDArray[np.floating]:
-#         # If we haven't already calculated the per-event alpha and beta parameters, do so now.
-#         if not self._events_match(events):
-#             raise RuntimeError(
-#                 "The events provided to evaluate_pdf do not match the events that were used to calculate the per-event parameters."
-#                 " Please ensure that you call set_events with the same events that you later pass into evaluate_pdf."
-#             )
-
-#         # Interpolate over gamma to get the final result for each event
-#         idx = np.clip(
-#             np.searchsorted(self.spectral_indices, gamma) - 1, 0, len(self.spectral_indices) - 2
-#         )
-
-#         gamma_low, gamma_high = self.spectral_indices[idx], self.spectral_indices[idx + 1]
-#         result = np.zeros(len(self.events))
-#         result[self.event_mask] = _interp1d(
-#             gamma,
-#             gamma_low,
-#             gamma_high,
-#             self.event_pvalue[gamma_low],
-#             self.event_pvalue[gamma_high],
-#         )
-#         return result

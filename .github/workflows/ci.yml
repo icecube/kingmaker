@@ -38,9 +38,14 @@ jobs:
           ruff check .
 
       - name: Run mypy type checking
+        # Ratchet: the remaining errors are all in TemplateSmearedKingPDF.
+        env:
+          MYPY_MAX_ERRORS: 8
         run: |
-          mypy kingmaker --show-error-codes --pretty
-        continue-on-error: true  # Don't fail CI on type errors yet
+          mypy kingmaker --show-error-codes --pretty | tee mypy.log || true
+          errors=$(grep -c ": error:" mypy.log || true)
+          echo "mypy errors: $errors (allowed: $MYPY_MAX_ERRORS)"
+          test "$errors" -le "$MYPY_MAX_ERRORS"
 
   test:
     name: Tests - ${{ matrix.test_file }}
