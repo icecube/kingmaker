@@ -184,7 +184,8 @@ pdf_matrix_2 = mkpdf.evaluate(source_decs, ev_decs, alpha_evt, beta_evt, mask=pd
 ```
 
 `KingSpatialLikelihood` supports the RA-averaged path directly. Pass
-`enable_marginalization=True` and a source-declination array at construction;
+`enable_marginalization=True` and the source declinations at construction
+(they must match the `source_decs` later passed to `set_events`);
 `set_events` then precomputes one sparse matrix per spectral index so that
 `evaluate_marginalized_pdf` can interpolate in O(nnz) without additional grid
 lookups on each call:
@@ -192,7 +193,7 @@ lookups on each call:
 ```python
 from kingmaker.wrapper import KingSpatialLikelihood
 
-catalog_decs = np.radians(np.linspace(-60, 60, 13))
+src_ra, src_dec = 0.5, 0.2  # source position in radians
 
 wrapper = KingSpatialLikelihood(
     signal_events=signal_events,
@@ -201,7 +202,7 @@ wrapper = KingSpatialLikelihood(
     angular_cutoff=np.radians(10.0),
     cache_parameters=False,
     enable_marginalization=True,
-    marginalization_source_decs=catalog_decs,
+    marginalization_source_decs=np.array([src_dec]),
     marginalization_angular_cutoff=np.radians(10.0),
 )
 
@@ -214,7 +215,7 @@ wrapper.set_events(data_events, source_ras=np.array([src_ra]),
 pdf_matrix = wrapper.evaluate_pdf(data_events, gamma=2.0)
 pdf_values = pdf_matrix.toarray().ravel()
 
-# RA-averaged PDF (sr⁻¹): sparse (n_events, n_sources) matrix.
+# RA-averaged PDF (sr⁻¹): sparse (n_events, 1) matrix.
 pdf_sparse = wrapper.evaluate_marginalized_pdf(data_events, gamma=2.0)
 ```
 
