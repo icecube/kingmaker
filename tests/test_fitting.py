@@ -11,11 +11,13 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
+from numpy.lib.recfunctions import append_fields
 from numpy.testing import assert_allclose
 
 import kingmaker.fitting as fitting_module
 from kingmaker.fitting import KingPSFFitter
 from kingmaker.pdf import KingPDF
+from kingmaker.utils import angular_distance
 
 RNG_SEED = 42
 
@@ -116,6 +118,36 @@ class TestKingPSFFitterStructure:
         )
         assert np.all(np.diff(fitter.parametrization_bins["aux"]) > 0)
         fitter.get_interpolator()
+
+    def test_bin_with_weights_uses_weighted_percentiles(self):
+        rng = np.random.default_rng(RNG_SEED)
+        aux_vals = rng.uniform(0, 1, 20000)
+        events = _make_events(20000, np.radians(1.0), 2.5, "aux", aux_vals, rng)
+        ow = np.where(aux_vals < 0.5, 1.0, 3.0)
+        events = append_fields(events, ["ow", "trueE"], [ow, np.ones(20000)], usemask=False)
+        edges = {
+            flag: KingPSFFitter(
+                events,
+                parametrization_bins={"aux": 2},
+                spectral_indices=[2.0, 3.0],
+                bin_with_weights=flag,
+            ).parametrization_bins["aux"][1]
+            for flag in (False, True)
+        }
+        assert_allclose(edges[False], 0.5, atol=0.02)
+        assert_allclose(edges[True], 2 / 3, atol=0.02)
+
+    def test_results_record_bin_with_weights(self, tmp_path):
+        rng = np.random.default_rng(RNG_SEED)
+        events = _make_events(500, np.radians(1.0), 2.5, "aux", np.zeros(500), rng)
+        fitter = KingPSFFitter(
+            events,
+            parametrization_bins={"aux": [-1.0, 1.0]},
+            weight_field=None,
+            bin_with_weights=True,
+        )
+        np.savez(tmp_path / "cache.npz", **fitter.fit_all_bins(verbose=False))
+        assert np.load(tmp_path / "cache.npz")["bin_with_weights"]
 
     def test_missing_energy_field_raises(self):
         rng = np.random.default_rng(RNG_SEED)
@@ -375,6 +407,23 @@ class TestKingPSFFitterExtensionGrid:
         result = fitter.fit_all_bins(verbose=False)
         assert_allclose(result["alpha"], fitter._alpha_guess)
         assert np.all(result["histograms"].sum(axis=-1) > 0)
+
+    def test_unfit_bin_filled_from_median_dpsi(self):
+        rng = np.random.default_rng(RNG_SEED)
+        aux = np.r_[np.zeros(3000), np.ones(50)]
+        events = _make_events(3050, np.radians(1.0), 2.5, "aux", aux, rng)
+        fitter = KingPSFFitter(
+            events,
+            parametrization_bins={"aux": [-0.5, 0.5, 1.5]},
+            minimum_counts=100,
+            weight_field=None,
+        )
+        fitter.fit_all_bins(verbose=False)
+        dpsi = angular_distance(events["ra"][3000:], events["dec"][3000:], 0.0, 0.0)
+        alpha, beta = fitter.fit_alpha[0, 0, 1], fitter.fit_beta[0, 0, 1]
+        assert fitter.fit_quality[0, 0, 1] == 0
+        assert beta == fitter.fit_beta[0, 0, 0]
+        assert_allclose(fitter.king_pdf.cdf(np.sort(dpsi)[24], alpha, beta), 0.5)
 
     def test_extension_fit_independent_of_grid(self):
         rng = np.random.default_rng(RNG_SEED)

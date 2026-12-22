@@ -88,6 +88,7 @@ class KingSpatialLikelihood:
         marginalization_n_signed_delta_dec: int = 200,
         marginalization_n_ra_bins: int = 100,
         extension_grid: npt.NDArray[np.floating] | None = None,
+        bin_with_weights: bool = False,
     ):
         # Store some of the configuration parameters for this instance.
         # Note that we don't need to store the signal events, dpsi_nbins,
@@ -125,6 +126,7 @@ class KingSpatialLikelihood:
                 true_dec_name=true_dec_name,
                 true_energy_name=true_energy_name,
                 extension_grid=extension_grid,
+                bin_with_weights=bin_with_weights,
             )
             fitted_parameters = fitter.fit_all_bins(verbose=True)
             if cache_parameters and (cache_name is not None):
