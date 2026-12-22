@@ -6,6 +6,7 @@ build-backend = "setuptools.build_meta"
 name = 'kingmaker'
 description='A library for building and using King/Moffat distributions for point source analyses'
 readme = "README.md"
+requires-python = ">=3.12"
 authors= [ {name='Michael Larson', email='mlarson@icecube.wisc.edu'} ]
 dependencies = [
     'numpy>2',
@@ -41,6 +42,9 @@ Source = "https://github.com/icecube/kingmaker/"
 [tool.setuptools]
 packages=['kingmaker']
 zip-safe=false
+
+[tool.setuptools.dynamic]
+version = {attr = "kingmaker.__version__"}
 
 [tool.ruff]
 line-length = 100
