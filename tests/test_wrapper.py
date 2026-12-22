@@ -584,11 +584,11 @@ class TestSourceExtensions:
         np.savez(
             cache_path,
             parametrization_bins=np.array({"aux": BIN_EDGES}, dtype=object),
-            alpha=ALPHA_VALUES[0],
-            beta=BETA_VALUES[0],
+            alpha=ALPHA_VALUES[:, :, 0],
+            beta=BETA_VALUES[:, :, 0],
             extension_grid=np.array([0.0]),
         )
-        with pytest.raises(ValueError):
+        with pytest.raises(ValueError, match="dimensions"):
             KingSpatialLikelihood(
                 signal_events=np.empty(0),
                 parametrization_bins={"aux": 3},

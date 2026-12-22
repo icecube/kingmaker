@@ -67,7 +67,8 @@ class TestKingPSFFitterStructure:
     """KingPSFFitter should report the correct bin structure after construction."""
 
     @pytest.fixture(scope="class")
-    def fitter(self):
+    @classmethod
+    def fitter(cls):
         rng = np.random.default_rng(RNG_SEED)
         aux_vals = rng.uniform(0, 1, 3000)
         events = _make_events(3000, np.radians(1.0), 2.5, "aux", aux_vals, rng)
@@ -210,7 +211,8 @@ class TestKingPSFFitterUncorrelated:
     """
 
     @pytest.fixture(scope="class")
-    def result(self):
+    @classmethod
+    def result(cls):
         rng = np.random.default_rng(RNG_SEED)
         alpha_true = np.radians(1.0)
         beta_true = 2.5
@@ -234,26 +236,26 @@ class TestKingPSFFitterUncorrelated:
         assert np.all(fitter.event_counts[0, 0] >= 100)
 
     def test_alpha_consistent_across_bins(self, result):
-        """Coefficient of variation of fitted alpha should be small (<30%)."""
+        """Coefficient of variation of fitted alpha should be small (<20%)."""
         fitter, _, _ = result
         alphas = fitter.fit_alpha[0, 0]
-        assert alphas.std() / alphas.mean() < 0.30
+        assert alphas.std() / alphas.mean() < 0.20
 
     def test_beta_consistent_across_bins(self, result):
-        """Coefficient of variation of fitted beta should be small (<30%)."""
+        """Coefficient of variation of fitted beta should be small (<20%)."""
         fitter, _, _ = result
         betas = fitter.fit_beta[0, 0]
-        assert betas.std() / betas.mean() < 0.30
+        assert betas.std() / betas.mean() < 0.20
 
     def test_mean_alpha_roughly_accurate(self, result):
-        """Mean fitted alpha should be within 30% of the true value."""
+        """Mean fitted alpha should be within 12% of the true value."""
         fitter, alpha_true, _ = result
-        assert_allclose(fitter.fit_alpha[0, 0].mean(), alpha_true, rtol=0.30)
+        assert_allclose(fitter.fit_alpha[0, 0].mean(), alpha_true, rtol=0.12)
 
     def test_mean_beta_roughly_accurate(self, result):
-        """Mean fitted beta should be within 40% of the true value."""
+        """Mean fitted beta should be within 15% of the true value."""
         fitter, _, beta_true = result
-        assert_allclose(fitter.fit_beta[0, 0].mean(), beta_true, rtol=0.40)
+        assert_allclose(fitter.fit_beta[0, 0].mean(), beta_true, rtol=0.15)
 
 
 # ---------------------------------------------------------------------------
@@ -275,12 +277,13 @@ class TestKingPSFFitterCorrelated:
     )
 
     @pytest.fixture(scope="class")
-    def result(self):
+    @classmethod
+    def result(cls):
         rng = np.random.default_rng(RNG_SEED)
         n_per_group = 2000
 
         groups = []
-        for alpha, beta, (e_lo, e_hi) in self._GROUP_PARAMS:
+        for alpha, beta, (e_lo, e_hi) in cls._GROUP_PARAMS:
             log10_e = rng.uniform(e_lo, e_hi, n_per_group)
             groups.append(_make_events(n_per_group, alpha, beta, "log10_energy", log10_e, rng))
         events = np.concatenate(groups)
@@ -309,16 +312,16 @@ class TestKingPSFFitterCorrelated:
         assert betas[0] < betas[1] < betas[2]
 
     def test_alpha_values_per_bin(self, result):
-        """Fitted alpha per bin should be within 40% of the true value."""
+        """Fitted alpha per bin should be within 15% of the true value."""
         alphas = result.fit_alpha[0, 0]
         for i, (alpha_true, _, _) in enumerate(self._GROUP_PARAMS):
-            assert_allclose(alphas[i], alpha_true, rtol=0.40, err_msg=f"bin {i}: alpha mismatch")
+            assert_allclose(alphas[i], alpha_true, rtol=0.15, err_msg=f"bin {i}: alpha mismatch")
 
     def test_beta_values_per_bin(self, result):
-        """Fitted beta per bin should be within 50% of the true value."""
+        """Fitted beta per bin should be within 35% of the true value."""
         betas = result.fit_beta[0, 0]
         for i, (_, beta_true, _) in enumerate(self._GROUP_PARAMS):
-            assert_allclose(betas[i], beta_true, rtol=0.50, err_msg=f"bin {i}: beta mismatch")
+            assert_allclose(betas[i], beta_true, rtol=0.35, err_msg=f"bin {i}: beta mismatch")
 
 
 # ---------------------------------------------------------------------------
@@ -474,7 +477,8 @@ class TestKingPSFFitterExtensionGrid:
         np.testing.assert_array_equal(results[0]["beta"][-1], results[1]["beta"][-1])
 
     @pytest.fixture(scope="class")
-    def multi_ext_result(self):
+    @classmethod
+    def multi_ext_result(cls):
         rng = np.random.default_rng(RNG_SEED)
         alpha_true, beta_true = np.radians(1.0), 2.5
         n = 100_000
@@ -507,8 +511,8 @@ class TestKingPSFFitterExtensionGrid:
     def test_zero_extension_recovers_point_source_fit(self, multi_ext_result):
         """extension=0 should reproduce the un-smeared point-source fit."""
         result, alpha_true, beta_true, _ = multi_ext_result
-        assert_allclose(result["alpha"][0, 0, 0], alpha_true, rtol=0.1)
-        assert_allclose(result["beta"][0, 0, 0], beta_true, rtol=0.2)
+        assert_allclose(result["alpha"][0, 0, 0], alpha_true, rtol=0.02)
+        assert_allclose(result["beta"][0, 0, 0], beta_true, rtol=0.03)
 
     def test_alpha_increases_with_extension(self, multi_ext_result):
         """A wider source extension should widen the fitted PSF."""

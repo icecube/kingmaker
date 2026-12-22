@@ -82,22 +82,17 @@ class TestKingPDFEval:
         vals = king.pdf(theta, alpha, beta)
         assert np.all(np.diff(vals) <= 0)
 
-    @pytest.mark.parametrize("cutoff", CUTOFF_CASES)
+    @pytest.mark.parametrize("cutoff", CUTOFF_CASES[1:])  # nothing lies beyond pi
     def test_zero_beyond_cutoff(self, cutoff):
         king = KingPDF(angular_cutoff=cutoff)
         alpha, beta = np.radians(1.0), 2.0
         beyond = np.array([cutoff + 0.01, cutoff + 0.1, cutoff + 0.5])
-        beyond = beyond[(beyond > cutoff) & (beyond <= np.pi)]
-        if len(beyond) == 0:
-            pytest.skip("no points strictly beyond cutoff within the sphere")
         assert np.all(king.pdf(beyond, alpha, beta) == 0)
 
     @pytest.mark.parametrize("cutoff", [np.pi, 0.2])
     @pytest.mark.parametrize("alpha, beta", [PARAM_CASES[0], PARAM_CASES[2]])
     def test_normalizes_to_one(self, cutoff, alpha, beta):
         """2pi * integral of PDF * sin(theta) dtheta should equal 1."""
-        if alpha >= cutoff:
-            pytest.skip("alpha >= cutoff: most of the PDF is truncated")
         king = KingPDF(angular_cutoff=cutoff)
         integral = _sphere_integral(king, alpha, beta)
         assert_allclose(integral, 1.0, rtol=1e-3)
