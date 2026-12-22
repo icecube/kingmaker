@@ -1,3 +1,5 @@
+"""Numba kernels for the King PDF, CDF and normalization."""
+
 import numpy as np
 import numpy.typing as npt
 from numba import float32, float64, njit, vectorize
@@ -35,7 +37,7 @@ def _unnormalized_pdf(
     Returns
     -------
     ndarray
-        Unnormalized King function values with units of probability/sterradian.
+        Unnormalized King function values with units of probability/steradian.
     """
     return (1 + (1 - np.cos(x)) / (alpha**2 * beta)) ** -beta
 
@@ -49,7 +51,7 @@ def _unnormalized_cdf(
     x: float | npt.NDArray[np.floating], alpha: float, beta: float
 ) -> float | npt.NDArray[np.floating]:
     """
-    Evaluate the CDF of the radial King function (without solid angle Jacobian).
+    Evaluate the unnormalized King CDF over solid angle.
 
     Uses the exact spherical form via the substitution t = 1 - cos θ,
     dt = sin θ dθ, which reduces the solid-angle integral to a power law
@@ -57,7 +59,7 @@ def _unnormalized_cdf(
 
     Parameters
     ----------
-    x : scalar
+    x : float or ndarray
         The location at which to calculate the CDF in radians.
     alpha : float
         King distribution alpha parameter (scale) in radians.
@@ -66,7 +68,7 @@ def _unnormalized_cdf(
 
     Returns
     -------
-    float
+    float or ndarray
         Unnormalized partial integral ∫₀ˣ f(θ) · 2π · sin θ dθ.
     """
     alpha2beta = alpha**2 * beta
@@ -86,10 +88,7 @@ def _norm(
     maximum: float,
 ) -> float | npt.NDArray[np.floating]:
     """
-    Compute the normalization constant for the King PDF over the sphere.
-
-    The integral includes the sin(theta) for spherical coordinates and
-    normalizes over solid angle (i.e., integral(PDF * sin(theta) dtheta dphi = 1)).
+    Compute the King PDF normalization over solid angle within the given maximum angular distance.
 
     Parameters
     ----------
@@ -104,7 +103,7 @@ def _norm(
     Returns
     -------
     ndarray
-        Normalization constants such that PDF integrates to 1 over the sphere.
+        Constants such that ∫∫ PDF · sin θ dθ dφ = 1 for θ ≤ maximum.
     """
     alpha2beta = alpha**2 * beta
     return (beta - 1) / (  # type: ignore[no-any-return]
@@ -133,7 +132,7 @@ def _cdf_and_gradient(
 
     Note that we need to include the form of the normalization factor here, which makes things
     a little more complicated than simply differentiating the unnormalized CDF and multiplying
-    by a normalization constant.T
+    by a normalization constant.
 
     The alpha derivative follows from the chain rule through power_base^(1-beta) and the
     quotient rule on the normalization denominator. The beta derivative requires an
@@ -158,6 +157,11 @@ def _cdf_and_gradient(
         Partial derivative of the CDF w.r.t. alpha at each x.
     grad_beta : ndarray
         Partial derivative of the CDF w.r.t. beta at each x.
+
+    Raises
+    ------
+    ZeroDivisionError
+        If the normalization integral rounds to zero, i.e. alpha² · beta ≫ 1 - cos(angular_cutoff).
     """
     # CDF values via existing normalized functions (no logic duplication)
     alpha2beta = alpha * alpha * beta

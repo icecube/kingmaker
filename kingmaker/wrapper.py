@@ -1,3 +1,5 @@
+"""King spatial likelihood built on fitted or cached King parameters."""
+
 from collections.abc import Sequence
 from os.path import exists
 from typing import Any
@@ -323,7 +325,7 @@ class KingSpatialLikelihood:
         # Make sure we have a matching number of source_ras and source_decs if we're given multiple sources.
         if (source_ras is None) and (source_decs is None):
             raise ValueError(
-                "No source_ras and source_decs were provided to the set_eventsfunction."
+                "No source_ras and source_decs were provided to the set_events function."
             )
         if (source_ras is None or source_decs is None) or (len(source_ras) != len(source_decs)):
             raise ValueError(
@@ -362,7 +364,7 @@ class KingSpatialLikelihood:
         ext_idx_per_source = _nearest_index(self.extension_grid, source_extensions)
 
         # Calculate the (event, source) angular distances via a single compiled
-        # pass that pre-filters on a dec/RA bounding box before the haversine,
+        # pass that pre-filters on a dec/RA bounding box before the exact distance,
         # returning only the (event, source) pairs within the cutoff.
         cutoff = self.king_pdf.angular_cutoff
         n_sources = len(source_ras)

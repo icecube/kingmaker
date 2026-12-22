@@ -1,3 +1,5 @@
+"""Angular distances, extension sampling, event pre-filtering and grid interpolation."""
+
 from typing import overload
 
 import numpy as np
@@ -28,7 +30,7 @@ def angular_distance(
     dec: float | npt.NDArray[np.floating],
 ) -> float | npt.NDArray[np.floating]:
     """
-    Calculate angular distance on the sphere using the haversine formula.
+    Calculate angular distance on the sphere using the spherical law of cosines.
 
     Computes the great-circle distance between celestial coordinates using
     spherical trigonometry.
@@ -151,7 +153,7 @@ def _premask_events(
 
     A necessary but not sufficient condition for the event to be within
     `cutoff` of the source: it only rejects events outside a rectangular
-    (dec, RA) box, so callers still need the exact haversine distance for
+    (dec, RA) box, so callers still need the exact angular distance for
     events that pass. `ra_span` is the source's `_ra_half_width` at `cutoff`.
     """
     if abs(dec_i - src_dec) >= cutoff:
@@ -170,7 +172,7 @@ def _pre_mask_and_distance(
     src_dec: npt.NDArray[np.floating],
     cutoff: float,
 ) -> tuple[npt.NDArray[np.intp], npt.NDArray[np.intp], npt.NDArray[np.float64]]:
-    """Rectangular pre-filter and haversine for one or more sources, returned ready
+    """Rectangular pre-filter and angular distances for one or more sources, returned ready
     for input into a sparse array.
 
     For every source, `_premask_events` rejects events outside a dec/RA
@@ -180,9 +182,9 @@ def _pre_mask_and_distance(
     10°, ~0.15% at 5°, per source). This uses two passes over all (event,
     source) pairs: the first counts pairs surviving `_premask_events` so the
     output arrays can be allocated at their exact size, and the second
-    evaluates the haversine only for those candidates, writing directly into
+    evaluates the distance only for those candidates, writing directly into
     the preallocated arrays. This keeps both the output size and the number
-    of haversine evaluations proportional to the number of surviving pairs
+    of distance evaluations proportional to the number of surviving pairs
     rather than to n_events * n_sources.
 
     Parameters
@@ -220,7 +222,7 @@ def _pre_mask_and_distance(
     # output arrays below can be allocated at exactly that size. This count is an
     # exact upper bound on the final number of pairs, not an approximation -- the
     # box filter is a superset of the exact cutoff, so the second pass below still
-    # discards any pairs whose haversine distance lands outside the cutoff.
+    # discards any pairs whose exact distance lands outside the cutoff.
     n_candidates = 0
     for i in range(n_events):
         ra_i = ra[i]
@@ -337,7 +339,7 @@ def _build_marginalized_grid(
 
     Iterates over (dec_true, alpha, beta), calling _marginalize_ra for each
     triple and storing results in the output array. The dec_true axis could
-    parallelized with prange, but this needs to wait until after numba provides
+    be parallelized with prange, but this needs to wait until after numba provides
     better support for limiting CPU usage.
 
     Parameters

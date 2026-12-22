@@ -1,3 +1,5 @@
+"""Fit King PSF parameters to binned signal MC."""
+
 from collections.abc import Sequence
 from typing import Any
 
@@ -30,14 +32,17 @@ class KingPSFFitter:
     Parameters
     ----------
     signal_events : structured array or mapping of arrays
-        Signal MC events. Must include:
-        - 'ra', 'dec': reconstructed coordinates (radians)
-        - 'true_ra', 'true_dec': true coordinates (radians)
-        Additional fields can be used for parameterization binning.
+        Signal MC events with fields:
+
+        - ``ra``, ``dec``: reconstructed coordinates (radians)
+        - ``true_ra_name``, ``true_dec_name``: true coordinates (radians)
+        - ``weight_field``, ``true_energy_name``: unless ``weight_field`` is None
+        - every key of ``parametrization_bins``
     parametrization_bins : dict
         Dictionary mapping observable names to bin edges or number of bins.
         Keys must correspond to fields in signal_events.
         Values can be:
+
         - int: number of equal-probability bins
         - array-like: explicit bin edges
     dpsi_nbins : int, optional
@@ -350,6 +355,7 @@ class KingPSFFitter:
         -------
         dict
             Dictionary containing fit results with keys:
+
             - 'alpha': fit_alpha array
             - 'beta': fit_beta array
             - 'histograms': histogram values

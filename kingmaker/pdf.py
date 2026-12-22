@@ -1,3 +1,5 @@
+"""King spatial PDFs: point source, RA-marginalized and template-smeared."""
+
 import warnings
 from typing import cast
 
@@ -28,7 +30,7 @@ class KingPDF:
     function (CDF) for the King spatial distribution.
 
     This class manages PDF and CDF evaluations with support for angular cutoffs
-    and proper normalization over the sphere.
+    and normalization over solid angle within the cutoff.
 
     Parameters
     ----------
