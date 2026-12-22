@@ -18,6 +18,7 @@ import kingmaker.fitting as fitting_module
 from kingmaker.fitting import KingPSFFitter
 from kingmaker.pdf import KingPDF
 from kingmaker.utils import angular_distance
+from kingmaker.wrapper import KingSpatialLikelihood
 
 RNG_SEED = 42
 
@@ -148,6 +149,21 @@ class TestKingPSFFitterStructure:
         )
         np.savez(tmp_path / "cache.npz", **fitter.fit_all_bins(verbose=False))
         assert np.load(tmp_path / "cache.npz")["bin_with_weights"]
+
+    def test_cache_round_trip_through_likelihood(self, tmp_path):
+        rng = np.random.default_rng(RNG_SEED)
+        events = _make_events(500, np.radians(1.0), 2.5, "aux", np.zeros(500), rng)
+        kwargs = {
+            "parametrization_bins": {"aux": [-1.0, 1.0]},
+            "spectral_indices": [2.0],
+            "weight_field": None,
+            "cache_name": str(tmp_path / "cache.npz"),
+        }
+        fitted = KingSpatialLikelihood(events, **kwargs)
+        loaded = KingSpatialLikelihood(events, **kwargs)
+        assert_allclose(loaded.alpha_values, fitted.alpha_values)
+        with pytest.raises(ValueError, match="spectral_indices"):
+            KingSpatialLikelihood(events, **{**kwargs, "spectral_indices": [3.0]})
 
     def test_missing_energy_field_raises(self):
         rng = np.random.default_rng(RNG_SEED)

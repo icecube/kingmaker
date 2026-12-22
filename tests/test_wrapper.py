@@ -47,6 +47,7 @@ def _make_likelihood(tmp_path, angular_cutoff=np.pi, **kwargs):
         alpha=ALPHA_VALUES,
         beta=BETA_VALUES,
         extension_grid=EXTENSION_GRID,
+        spectral_indices=SPECTRAL_INDICES,
     )
     return KingSpatialLikelihood(
         signal_events=np.empty(0),
@@ -74,6 +75,7 @@ def _make_multi_ext_likelihood(tmp_path, angular_cutoff=np.pi, extension_grid=No
         alpha=MULTI_EXT_ALPHA_VALUES,
         beta=MULTI_EXT_BETA_VALUES,
         extension_grid=MULTI_EXTENSION_GRID,
+        spectral_indices=SPECTRAL_INDICES,
     )
     return KingSpatialLikelihood(
         signal_events=np.empty(0),
@@ -276,6 +278,7 @@ class TestGammaRange:
             alpha=ALPHA_VALUES[:, :1],
             beta=BETA_VALUES[:, :1],
             extension_grid=EXTENSION_GRID,
+            spectral_indices=[2.0],
         )
         likelihood = KingSpatialLikelihood(
             signal_events=np.empty(0),
@@ -397,6 +400,7 @@ class TestBinLookup:
             alpha=np.array([[[np.radians(0.5), np.radians(2.0)]] * 3]),
             beta=np.full((1, 3, 2), 2.5),
             extension_grid=np.array([0.0]),
+            spectral_indices=SPECTRAL_INDICES,
         )
         likelihood = KingSpatialLikelihood(
             signal_events=np.empty(0),

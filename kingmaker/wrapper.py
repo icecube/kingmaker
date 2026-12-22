@@ -170,6 +170,12 @@ class KingSpatialLikelihood:
                 f"Cached alpha/beta have {self.alpha_values.ndim} dimensions, expected "
                 f"{expected_ndim} (extension, gamma, *bins). Delete {cache_name!r} and refit."
             )
+        cached_gammas = fitted_parameters.get("spectral_indices")
+        if cached_gammas is None or not np.array_equal(cached_gammas, self.spectral_indices):
+            raise ValueError(
+                f"Cache {cache_name!r} has spectral_indices {cached_gammas}, "
+                f"not {self.spectral_indices}. Delete it and refit."
+            )
 
         # Instantiate the PDF object.
         self.king_pdf = KingPDF(angular_cutoff=angular_cutoff)

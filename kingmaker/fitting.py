@@ -358,6 +358,7 @@ class KingPSFFitter:
             - 'event_counts': number of events per bin
             - 'parametrization_bins': bin edges
             - 'extension_grid': the extension values fit
+            - 'spectral_indices': the spectral indices fit
             - 'bin_with_weights': whether bins used weighted percentiles
         """
         if rng is None:
@@ -463,6 +464,7 @@ class KingPSFFitter:
             "event_counts": self.event_counts,
             "parametrization_bins": self.parametrization_bins,  # type: ignore[dict-item]
             "extension_grid": self.extension_grid,
+            "spectral_indices": self.spectral_indices,
             "bin_with_weights": np.array(self.bin_with_weights),
         }
 
