@@ -98,3 +98,6 @@ dmypy.json
 # OS
 .DS_Store
 Thumbs.db
+
+# docs
+docs/generated/
