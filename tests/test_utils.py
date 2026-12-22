@@ -1,17 +1,19 @@
 """
 Unit tests for kingmaker.utils.
 
-Covers angular_distance, _pre_mask_and_distance, offset_position, sample_with_extension,
-and _bin_index.
+Covers angular_distance, _pre_mask_and_distance, _trilinear, offset_position,
+sample_with_extension, and _bin_index.
 """
 
 import numpy as np
 import pytest
 from numpy.testing import assert_allclose
+from scipy.interpolate import interpn
 
 from kingmaker.utils import (
     _bin_index,
     _pre_mask_and_distance,
+    _trilinear,
     angular_distance,
     offset_position,
     sample_with_extension,
@@ -92,6 +94,25 @@ class TestPreMaskAndDistance:
         rows, _, _ = _pre_mask_and_distance(ra, dec, src_ra, src_dec, cutoff)
         expected = np.flatnonzero(angular_distance(src_ra[0], src_dec[0], ra, dec) < cutoff)
         np.testing.assert_array_equal(rows, expected)
+
+
+class TestTrilinear:
+    def test_matches_interpn(self):
+        rng = np.random.default_rng(1)
+        axes = [np.sort(rng.uniform(0, 1, n)) for n in (4, 5, 6)]
+        grid = rng.random((3, 4, 5, 6))
+        rows = rng.integers(0, 3, 1000)
+        x = [rng.uniform(a[0] - 0.1, a[-1] + 0.1, 1000) for a in axes]
+        for a, xi in zip(axes, x):
+            xi[:3] = a[[0, -1, 2]]  # edges and a node
+        result = _trilinear(grid, rows, *x, *axes)
+        expected = np.empty(1000)
+        for r in range(3):
+            sel = rows == r
+            expected[sel] = interpn(
+                axes, grid[r], np.column_stack(x)[sel], bounds_error=False, fill_value=0.0
+            )
+        assert_allclose(result, expected, rtol=1e-12, atol=1e-15)
 
 
 # ---------------------------------------------------------------------------

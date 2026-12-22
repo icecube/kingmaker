@@ -9,7 +9,7 @@ from scipy.sparse import csr_array
 from scipy.special import legendre_p_all, sph_harm_y_all
 
 from .distribution import _beta_bounds, _log10pi, _norm, _unnormalized_cdf, _unnormalized_pdf
-from .utils import _build_marginalized_grid, _pre_mask_and_distance, angular_distance
+from .utils import _build_marginalized_grid, _pre_mask_and_distance, _trilinear, angular_distance
 
 
 def _check_params(
@@ -301,14 +301,14 @@ class MarginalizedKingPDF:
         Maximum angular separation in radians. The RA integral is zero for
         events farther than this from a source. Default is pi.
     points_alpha : ndarray, optional
-        Alpha grid points in radians. Default: 30 log-spaced values from
-        0.05 degrees to pi.
+        Alpha grid points in radians, at least 2. Default: 30 log-spaced values
+        from 0.05 degrees to pi.
     points_beta : ndarray, optional
-        Beta grid points. Default: 60 log-spaced values from 1.01 to 1000,
-        matching the :class:`~kingmaker.fitting.KingPSFFitter` bounds.
+        Beta grid points, at least 2. Default: 60 log-spaced values from 1.01
+        to 1000, matching the :class:`~kingmaker.fitting.KingPSFFitter` bounds.
     n_signed_delta_dec : int, optional
-        Number of grid points in the signed declination-offset axis, asinh-spaced
-        to concentrate them near zero. Default: 200.
+        Number of grid points in the signed declination-offset axis, at least 2,
+        asinh-spaced to concentrate them near zero. Default: 200.
     n_ra_bins : int, optional
         Number of asinh-spaced RA integration intervals per source, spanning
         the RA half-width of ``angular_cutoff``. Default: 100.
@@ -354,6 +354,10 @@ class MarginalizedKingPDF:
             raise ValueError(
                 "points_beta contains values <= 1. The King PDF is not defined in this region."
             )
+        if min(len(self._points_alpha), len(self._points_beta), n_signed_delta_dec) < 2:
+            raise ValueError(
+                "points_alpha, points_beta and n_signed_delta_dec need at least 2 points each."
+            )
 
         self._build_cache()
 
@@ -392,54 +396,68 @@ class MarginalizedKingPDF:
         )
         # self._grid has shape (n_sources, n_alpha, n_beta, n_signed_delta_dec)
 
-    def _interpolate(self, queries: npt.NDArray[np.floating]) -> npt.NDArray[np.floating]:
+    def _interpolate(
+        self,
+        rows: npt.NDArray[np.intp],
+        alpha: npt.NDArray[np.floating],
+        beta: npt.NDArray[np.floating],
+        signed_delta_dec: npt.NDArray[np.floating],
+    ) -> npt.NDArray[np.floating]:
         """
         Interpolate the grid, clamping alpha and beta to its edges.
 
         Parameters
         ----------
-        queries : ndarray, shape (n, 4)
-            Rows of (source_dec, log10(alpha), beta, signed_delta_dec).
-            Modified in place when clamping.
+        rows : ndarray of int, shape (n,)
+            Grid row (source) of each query.
+        alpha : ndarray, shape (n,)
+            King alpha in radians.
+        beta : ndarray, shape (n,)
+            King beta.
+        signed_delta_dec : ndarray, shape (n,)
+            dec_reco - source_dec in radians.
 
         Returns
         -------
         ndarray, shape (n,)
             Interpolated PDF values in sr⁻¹.
         """
-        params = queries[:, 1:3]
-        lower = np.array([self._log10_points_alpha[0], self._points_beta[0]])
-        upper = np.array([self._log10_points_alpha[-1], self._points_beta[-1]])
-        if np.any((params < lower) | (params > upper)):
+        log10_alpha = np.log10(alpha)
+        alpha_lo, alpha_hi = self._log10_points_alpha[[0, -1]]
+        beta_lo, beta_hi = self._points_beta[[0, -1]]
+        if np.any(
+            (log10_alpha < alpha_lo)
+            | (log10_alpha > alpha_hi)
+            | (beta < beta_lo)
+            | (beta > beta_hi)
+        ):
             warnings.warn(
                 "alpha or beta outside the marginalization grid; clamping to grid edges. "
                 "Widen points_alpha or points_beta to avoid this.",
                 RuntimeWarning,
                 stacklevel=3,
             )
-            np.clip(params, lower, upper, out=params)
-        return cast(
-            npt.NDArray[np.floating],
-            interpn(
-                (
-                    self.source_declination,
-                    self._log10_points_alpha,
-                    self._points_beta,
-                    self._signed_delta_dec,
-                ),
-                self._grid,
-                queries,
-                method="linear",
-                bounds_error=False,
-                fill_value=0.0,
-            ),
+            log10_alpha = np.clip(log10_alpha, alpha_lo, alpha_hi)
+            beta = np.clip(beta, beta_lo, beta_hi)
+        return _trilinear(
+            self._grid,
+            rows,
+            log10_alpha,
+            beta,
+            signed_delta_dec,
+            self._log10_points_alpha,
+            self._points_beta,
+            self._signed_delta_dec,
         )
 
-    def _check_source_decs(self, source_decs: npt.NDArray[np.floating]) -> None:
-        """Raise ValueError if any of ``source_decs`` is not in ``source_declination``."""
-        missing = source_decs[~np.isin(source_decs, self.source_declination)]
+    def _source_rows(self, source_decs: npt.NDArray[np.floating]) -> npt.NDArray[np.intp]:
+        """Grid row of each of ``source_decs``; ValueError if not in ``source_declination``."""
+        rows = np.searchsorted(self.source_declination, source_decs)
+        rows = np.minimum(rows, len(self.source_declination) - 1)
+        missing = source_decs[self.source_declination[rows] != source_decs]
         if missing.size:
             raise ValueError(f"Source declinations {missing} are not in source_declination.")
+        return rows
 
     def pdf(
         self,
@@ -489,24 +507,18 @@ class MarginalizedKingPDF:
         alpha = np.atleast_1d(alpha)
         beta = np.atleast_1d(beta)
         _check_params(alpha, beta)
-        self._check_source_decs(np.atleast_1d(source_dec))
+        (row,) = self._source_rows(np.atleast_1d(source_dec))
 
         signed_delta_dec = x - float(source_dec)
         within = np.abs(signed_delta_dec) <= self.angular_cutoff
 
         result = np.zeros(len(x), dtype=np.float64)
-        if not np.any(within):
-            return result
-
-        queries = np.column_stack(
-            [
-                np.full(int(within.sum()), float(source_dec)),
-                np.log10(alpha[within]),
-                beta[within],
-                signed_delta_dec[within],
-            ]
+        result[within] = self._interpolate(
+            np.full(np.count_nonzero(within), row),
+            alpha[within],
+            beta[within],
+            signed_delta_dec[within],
         )
-        result[within] = self._interpolate(queries)
         return result
 
     def evaluate(
@@ -562,56 +574,38 @@ class MarginalizedKingPDF:
         alpha = np.asarray(alpha, dtype=np.float64)
         beta = np.asarray(beta, dtype=np.float64)
         _check_params(alpha, beta)
-        self._check_source_decs(source_decs)
+        source_rows = self._source_rows(source_decs)
 
         n_events = len(event_decs)
         n_sources = len(source_decs)
 
         if mask is not None:
             rows, cols = mask.nonzero()
-            signed_delta_dec = event_decs[rows] - source_decs[cols]
-            queries = np.column_stack(
-                [
-                    source_decs[cols],
-                    np.log10(alpha[rows]),
-                    beta[rows],
-                    signed_delta_dec,
-                ]
+            values = self._interpolate(
+                source_rows[cols], alpha[rows], beta[rows], event_decs[rows] - source_decs[cols]
             )
-            values = self._interpolate(queries)
             return csr_array(
                 (values, (rows, cols)),
                 shape=(n_events, n_sources),
                 dtype=np.float64,
             )
 
-        row_chunks, col_chunks, query_chunks = [], [], []
+        row_chunks, col_chunks = [], []
         for source_index, source_dec in enumerate(source_decs):
-            signed_delta_dec = event_decs - source_dec
-            event_indices = np.flatnonzero(np.abs(signed_delta_dec) <= self.angular_cutoff)
+            event_indices = np.flatnonzero(np.abs(event_decs - source_dec) <= self.angular_cutoff)
             if len(event_indices) == 0:
                 continue
             row_chunks.append(event_indices)
             col_chunks.append(np.full(len(event_indices), source_index, dtype=np.intp))
-            query_chunks.append(
-                np.column_stack(
-                    [
-                        np.full(len(event_indices), source_dec),
-                        np.log10(alpha[event_indices]),
-                        beta[event_indices],
-                        signed_delta_dec[event_indices],
-                    ]
-                )
-            )
 
-        if not query_chunks:
+        if not row_chunks:
             return csr_array((n_events, n_sources), dtype=np.float64)
 
         rows = np.concatenate(row_chunks)
         cols = np.concatenate(col_chunks)
-        queries = np.vstack(query_chunks)
-
-        values = self._interpolate(queries)
+        values = self._interpolate(
+            source_rows[cols], alpha[rows], beta[rows], event_decs[rows] - source_decs[cols]
+        )
 
         nonzero = values > 0.0
         return csr_array(

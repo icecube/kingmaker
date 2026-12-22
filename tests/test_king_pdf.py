@@ -416,6 +416,18 @@ class TestMarginalizedKingPDFInit:
                 points_beta=np.array([0.5, 1.0, 2.0]),
             )
 
+    @pytest.mark.parametrize(
+        "kwargs",
+        [
+            {"points_alpha": np.radians([1.0])},
+            {"points_beta": np.array([2.0])},
+            {"n_signed_delta_dec": 1},
+        ],
+    )
+    def test_single_point_axis_raises(self, kwargs):
+        with pytest.raises(ValueError, match="at least 2"):
+            MarginalizedKingPDF(source_declination=[0.0], **kwargs)
+
 
 class TestMarginalizedKingPDFPdf:
     def test_returns_dense_array(self, mkpdf):

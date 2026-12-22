@@ -368,3 +368,60 @@ def _build_marginalized_grid(
                     ra_grid,
                 )
     return grid
+
+
+@njit(cache=True)
+def _locate(axis: npt.NDArray[np.float64], x: float) -> tuple[int, float]:
+    """Lower node index and weight of ``x`` on ``axis``; index -1 if outside."""
+    if not axis[0] <= x <= axis[-1]:
+        return -1, 0.0
+    i = min(int(np.searchsorted(axis, x, side="right")) - 1, len(axis) - 2)
+    return i, (x - axis[i]) / (axis[i + 1] - axis[i])
+
+
+@njit(cache=True)
+def _trilinear(
+    grid: npt.NDArray[np.float64],
+    rows: npt.NDArray[np.intp],
+    x0: npt.NDArray[np.floating],
+    x1: npt.NDArray[np.floating],
+    x2: npt.NDArray[np.floating],
+    axis0: npt.NDArray[np.float64],
+    axis1: npt.NDArray[np.float64],
+    axis2: npt.NDArray[np.float64],
+) -> npt.NDArray[np.float64]:
+    """
+    Trilinear interpolation of ``grid[rows[n]]`` at ``(x0[n], x1[n], x2[n])``.
+
+    Parameters
+    ----------
+    grid : ndarray, shape (n_rows, len(axis0), len(axis1), len(axis2))
+        Values on the grid nodes.
+    rows : ndarray of int, shape (n,)
+        Row of ``grid`` for each query.
+    x0, x1, x2 : ndarray, shape (n,)
+        Query coordinates on ``axis0``, ``axis1`` and ``axis2``.
+    axis0, axis1, axis2 : ndarray
+        Ascending node coordinates, at least 2 each.
+
+    Returns
+    -------
+    ndarray, shape (n,)
+        Interpolated values; zero outside the axes.
+    """
+    result = np.zeros(len(rows))
+    for n in range(len(rows)):
+        i, wi = _locate(axis0, x0[n])
+        j, wj = _locate(axis1, x1[n])
+        k, wk = _locate(axis2, x2[n])
+        if i < 0 or j < 0 or k < 0:
+            continue
+        g = grid[rows[n]]
+        for di in range(2):
+            for dj in range(2):
+                for dk in range(2):
+                    weight = (
+                        (wi if di else 1 - wi) * (wj if dj else 1 - wj) * (wk if dk else 1 - wk)
+                    )
+                    result[n] += weight * g[i + di, j + dj, k + dk]
+    return result
