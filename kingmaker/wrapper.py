@@ -20,16 +20,14 @@ def _nearest_index(centers, values):
 
 
 class KingSpatialLikelihood:
-    """Wrapper class to encapsulate King distribution functionality, including PDF evaluation and parameter fitting.
-    This class provides a unified interface for working with King distributions, allowing users to easily fit simulation
-    and evaluate the PDF over events for likelihood calculations.
+    """
+    King spatial PDF for likelihood analyses, with parameters fit once from signal MC.
 
-    Users create an instance of KingSpatialLikelihood by passing in parameters, binning, and simulated events. The
-    class then fits King distribution parameters using the requested parameter binning. From this point onward, users
-    only need to call either the "PDF" or "template" evaluation methods with their events to obtain likelihood values
-    for their analyses. These methods interpolate the fitted King distribution parameters per-event using the event's
-    observable parameters and the provided binning, and then evaluate the PDF or template-smoothed PDF at the event's
-    reconstructed equatorial position.
+    At construction, King alpha and beta are fit per parametrization bin,
+    spectral index and source extension, or loaded from ``cache_name``. Per
+    trial, :meth:`set_events` assigns each event its bin's parameters and
+    precomputes sparse PDF matrices; :meth:`evaluate_pdf` and
+    :meth:`evaluate_marginalized_pdf` interpolate them in spectral index.
     """
 
     # Configuration parameters
@@ -316,11 +314,6 @@ class KingSpatialLikelihood:
             ``source_extensions`` has the wrong length or lies outside
             ``extension_grid``, or ``source_decs`` differ from
             ``marginalization_source_decs``.
-
-        Notes
-        -----
-        Support for multiple simultaneous sources is experimental and logs a
-        one-time warning; results should be checked carefully in that case.
         """
         if self._events_match(events) and self._sources_match(
             source_ras, source_decs, source_extensions
