@@ -154,8 +154,11 @@ bin.
 - ``parametrization_bins``: each value is either an ``int`` (equal-probability
   bins computed from the MC) or an explicit array of bin edges.
 - ``dpsi_nbins``: resolution of the angular-error histogram used in the fit.
-- ``minimum_counts``: bins with fewer events than this are skipped entirely
-  (left at the default initial guess rather than fit).
+- ``minimum_counts``: bins with fewer events than this are not fit. These
+  bins, and bins whose fit fails, get the median fitted beta (same spectral
+  index) and the alpha whose King median matches the bin's median angular
+  error. Empty bins keep the defaults: alpha from the whole sample's median
+  angular error and beta = 2.25.
 - ``remove_weight_outliers`` / ``weight_outlier_percentiles``: drop events
   with extreme weights (by sorted-index percentile, default ``[0, 95]``)
   before fitting, to keep a few outsized weights from destabilizing the fit.
