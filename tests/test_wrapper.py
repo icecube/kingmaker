@@ -49,6 +49,7 @@ def _make_likelihood(tmp_path, angular_cutoff=np.pi, **kwargs):
         extension_grid=EXTENSION_GRID,
         spectral_indices=SPECTRAL_INDICES,
         requested_bin_counts=[3],
+        bin_with_weights=False,
     )
     return KingSpatialLikelihood(
         signal_events=np.empty(0),
@@ -78,6 +79,7 @@ def _make_multi_ext_likelihood(tmp_path, angular_cutoff=np.pi, extension_grid=No
         extension_grid=MULTI_EXTENSION_GRID,
         spectral_indices=SPECTRAL_INDICES,
         requested_bin_counts=[3],
+        bin_with_weights=False,
     )
     return KingSpatialLikelihood(
         signal_events=np.empty(0),
@@ -299,6 +301,7 @@ class TestGammaRange:
             extension_grid=EXTENSION_GRID,
             spectral_indices=[2.0],
             requested_bin_counts=[3],
+            bin_with_weights=False,
         )
         likelihood = KingSpatialLikelihood(
             signal_events=np.empty(0),
@@ -350,12 +353,13 @@ class TestCacheValidation:
     def test_numpy_integer_bins_load(self, likelihood, tmp_path):
         self._load(tmp_path, parametrization_bins={"aux": np.int64(3)})
 
-    def test_missing_requested_bin_counts_raises(self, likelihood, tmp_path):
+    @pytest.mark.parametrize("key", ["requested_bin_counts", "bin_with_weights"])
+    def test_missing_key_raises(self, likelihood, tmp_path, key):
         cache = tmp_path / "king_cache.npz"
         contents = dict(np.load(cache, allow_pickle=True))
-        del contents["requested_bin_counts"]
+        del contents[key]
         np.savez(cache, **contents)
-        with pytest.raises(ValueError, match="requested_bin_counts"):
+        with pytest.raises(ValueError, match=f"has no {key}"):
             self._load(tmp_path)
 
 
@@ -483,6 +487,7 @@ class TestBinLookup:
             extension_grid=np.array([0.0]),
             spectral_indices=SPECTRAL_INDICES,
             requested_bin_counts=[2],
+            bin_with_weights=False,
         )
         likelihood = KingSpatialLikelihood(
             signal_events=np.empty(0),

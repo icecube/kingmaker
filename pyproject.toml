@@ -23,7 +23,7 @@ dev = [
   "matplotlib",
   "pre-commit",
   "ruff==0.16.10",
-  "mypy",
+  "mypy==2.5.0",
   "pytest",
   "pytest-cov",
   "sybil",

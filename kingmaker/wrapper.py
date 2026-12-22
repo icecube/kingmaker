@@ -284,7 +284,9 @@ class KingSpatialLikelihood:
                     f"Cache {cache_name!r} has {key} edges {cached_edges}, not {spec}. "
                     "Delete it and refit."
                 )
-        if bool(fitted_parameters.get("bin_with_weights", False)) != bin_with_weights:
+        if "bin_with_weights" not in fitted_parameters:
+            raise ValueError(f"Cache {cache_name!r} has no bin_with_weights. Delete it and refit.")
+        if bool(fitted_parameters["bin_with_weights"]) != bin_with_weights:
             raise ValueError(
                 f"Cache {cache_name!r} has bin_with_weights={not bin_with_weights}. "
                 "Delete it and refit."

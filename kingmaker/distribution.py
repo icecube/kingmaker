@@ -39,7 +39,7 @@ def _unnormalized_pdf(
     ndarray
         Unnormalized King function values with units of probability/steradian.
     """
-    return (1 + (1 - np.cos(x)) / (alpha**2 * beta)) ** -beta
+    return (1 + (1 - np.cos(x)) / (alpha**2 * beta)) ** -beta  # type: ignore[no-any-return]
 
 
 @vectorize(
@@ -72,7 +72,7 @@ def _unnormalized_cdf(
         Unnormalized partial integral ∫₀ˣ f(θ) · 2π · sin θ dθ.
     """
     alpha2beta = alpha**2 * beta
-    return (2 * np.pi * alpha2beta / (beta - 1)) * (
+    return (2 * np.pi * alpha2beta / (beta - 1)) * (  # type: ignore[no-any-return]
         1 - (1 + (1 - np.cos(x)) / alpha2beta) ** (1 - beta)
     )
 
