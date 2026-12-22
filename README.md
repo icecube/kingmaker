@@ -123,8 +123,8 @@ results = fitter.fit_all_bins(verbose=True)
 alpha_fit = results['alpha']  # Shape: (n_gamma, n_energy, n_dec, n_sigma)
 beta_fit = results['beta']
 
-# Get interpolators for continuous evaluation
-alpha_interp, beta_interp = fitter.get_interpolator(gamma_index=0)
+# Get interpolators for continuous evaluation (default method="nearest")
+alpha_interp, beta_interp = fitter.get_interpolator(gamma_index=0, method="linear")
 
 # Evaluate at arbitrary points
 test_point = np.array([[3.5, np.arcsin(0.0), np.radians(1.0)]])  # [logE, dec, sigma]

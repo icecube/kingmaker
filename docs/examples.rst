@@ -141,8 +141,8 @@ bin.
    alpha_fit = results["alpha"]  # shape (n_extension, n_gamma, n_logE, n_dec)
    beta_fit = results["beta"]
 
-   # Continuous evaluation between bin centers:
-   alpha_interp, beta_interp = fitter.get_interpolator(gamma_index=0)
+   # Continuous evaluation between bin centers (default method="nearest"):
+   alpha_interp, beta_interp = fitter.get_interpolator(gamma_index=0, method="linear")
    point = np.array([[3.5, np.arcsin(0.0)]])  # [logE, dec]
    alpha_value = alpha_interp(point)
 

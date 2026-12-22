@@ -641,7 +641,9 @@ class KingPSFFitter:
 
         return False
 
-    def get_interpolator(self, gamma_index: int = 0, extension_index: int = 0) -> tuple[Any, Any]:
+    def get_interpolator(
+        self, gamma_index: int = 0, extension_index: int = 0, **kwargs: Any
+    ) -> tuple[Any, Any]:
         """
         Get an interpolator for fitted parameters at a given spectral index
         and extension.
@@ -652,40 +654,37 @@ class KingPSFFitter:
             Index of the spectral index to use. Default is 0.
         extension_index : int, optional
             Index into extension_grid to use. Default is 0.
+        **kwargs
+            Passed to :class:`scipy.interpolate.RegularGridInterpolator` on the
+            bin centers. Default ``method="nearest"`` approximates the per-bin
+            lookup in :class:`~kingmaker.wrapper.KingSpatialLikelihood`.
 
         Returns
         -------
         tuple
-            (alpha_interpolator, beta_interpolator) functions that interpolate
-            fitted parameters based on parameterization bin values.
+            (alpha_interpolator, beta_interpolator) functions of points with
+            shape (..., n_dims). Points are clamped to the outermost bin
+            centers first.
         """
         from scipy.interpolate import RegularGridInterpolator
 
-        # Get bin centers for each dimension
+        kwargs.setdefault("method", "nearest")
         bin_centers = []
         for key in self.bin_names:
             bins = self.parametrization_bins[key]
             centers = (bins[:-1] + bins[1:]) / 2
             bin_centers.append(centers)
+        lo = np.array([c[0] for c in bin_centers])
+        hi = np.array([c[-1] for c in bin_centers])
 
-        # Create interpolators
-        alpha_interp = RegularGridInterpolator(
-            tuple(bin_centers),
-            self.fit_alpha[extension_index, gamma_index],
-            method="linear",
-            bounds_error=False,
-            fill_value=self.fit_alpha[extension_index, gamma_index].mean(),
+        def clamped(values: npt.NDArray[np.floating]) -> Any:
+            interp = RegularGridInterpolator(tuple(bin_centers), values, **kwargs)
+            return lambda points: interp(np.clip(points, lo, hi))
+
+        return (
+            clamped(self.fit_alpha[extension_index, gamma_index]),
+            clamped(self.fit_beta[extension_index, gamma_index]),
         )
-
-        beta_interp = RegularGridInterpolator(
-            tuple(bin_centers),
-            self.fit_beta[extension_index, gamma_index],
-            method="linear",
-            bounds_error=False,
-            fill_value=self.fit_beta[extension_index, gamma_index].mean(),
-        )
-
-        return alpha_interp, beta_interp
 
     def plot_fit(
         self,

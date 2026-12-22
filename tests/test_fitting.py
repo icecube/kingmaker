@@ -384,7 +384,7 @@ class TestKingPSFFitterExtensionGrid:
         )
         assert_allclose(fitter.extension_grid, [0.0, np.radians(1.0), np.radians(2.0)])
 
-    def test_get_interpolator_fill_value_indices(self):
+    def test_get_interpolator_clamps_to_edge_bins(self):
         rng = np.random.default_rng(RNG_SEED)
         events = _make_events(500, np.radians(1.0), 2.5, "aux", rng.uniform(-1, 1, 500), rng)
         fitter = KingPSFFitter(
@@ -396,8 +396,11 @@ class TestKingPSFFitterExtensionGrid:
             extension_grid=[0.0, np.radians(1.0)],
         )
         fitter.fit_beta = np.arange(8.0).reshape(2, 2, 2)
-        _, beta_interp = fitter.get_interpolator(gamma_index=1, extension_index=1)
-        assert_allclose(beta_interp([5.0]), fitter.fit_beta[1, 1].mean())
+        points = [[-5.0], [-0.2], [0.2], [5.0]]
+        _, nearest = fitter.get_interpolator(gamma_index=1, extension_index=1)
+        _, linear = fitter.get_interpolator(gamma_index=1, extension_index=1, method="linear")
+        assert_allclose(nearest(points), [6.0, 6.0, 7.0, 7.0])
+        assert_allclose(linear(points), [6.0, 6.3, 6.7, 7.0])
 
     def test_fallback_alpha_grows_with_extension(self):
         rng = np.random.default_rng(RNG_SEED)
