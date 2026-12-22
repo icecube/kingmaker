@@ -1,3 +1,4 @@
+from collections.abc import Sequence
 from typing import Any
 
 import numpy as np
@@ -28,8 +29,8 @@ class KingPSFFitter:
 
     Parameters
     ----------
-    signal_events : structured array
-        Numpy structured array containing signal MC events. Must include:
+    signal_events : structured array or mapping of arrays
+        Signal MC events. Must include:
         - 'ra', 'dec': reconstructed coordinates (radians)
         - 'true_ra', 'true_dec': true coordinates (radians)
         Additional fields can be used for parameterization binning.
@@ -93,7 +94,7 @@ class KingPSFFitter:
 
     def __init__(
         self,
-        signal_events: npt.NDArray[Any],
+        signal_events: Any,
         parametrization_bins: dict[str, int | list | tuple | npt.NDArray],
         dpsi_nbins: int = 101,
         minimum_counts: int = 100,
@@ -103,7 +104,7 @@ class KingPSFFitter:
         true_ra_name: str = "trueRa",
         true_dec_name: str = "trueDec",
         true_energy_name: str = "trueE",
-        spectral_indices: list[float] | npt.NDArray[np.floating] | None = None,
+        spectral_indices: Sequence[float] | npt.NDArray[np.floating] | None = None,
         angular_cutoff: float = np.pi,
         extension_grid: list[float] | npt.NDArray[np.floating] | None = None,
         bin_with_weights: bool = False,
@@ -609,7 +610,7 @@ class KingPSFFitter:
             alpha_median_guess * np.array([0.5, 0.75, 1.0, 1.5, 2.0]), *bounds[0]
         )
         beta_candidates = [1.25, 1.75, 2, 2.5, 4, 7, 9]
-        best_prescan, alpha_guess, beta_guess = None, alpha_median_guess, 2
+        best_prescan, alpha_guess, beta_guess = None, alpha_median_guess, 2.0
         for alpha in alpha_candidates:
             for beta in beta_candidates:
                 val = self._cdf_anderson_darling(cdf_hist, n_eff, dpsi_bins, alpha, beta)[0]

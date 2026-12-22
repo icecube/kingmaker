@@ -40,7 +40,7 @@ class KingSpatialLikelihood:
 
     # Marginalized PDF (optional — enabled by passing marg_source_decs to __init__)
     mkpdf: MarginalizedKingPDF | None
-    _marg_source_decs: npt.NDArray[np.floating] | None
+    _marg_source_decs: npt.NDArray[np.floating]
     _marg_matrices: list[csr_array]
 
     # Source-level information
@@ -124,11 +124,8 @@ class KingSpatialLikelihood:
                 np.savez(cache_name, **fitted_parameters)  # type: ignore[arg-type]
 
         # Store the fitted parameters and bins for later interpolation during PDF evaluation.
-        self.parametrization_bins = fitted_parameters["parametrization_bins"]  # type: ignore[assignment]
-        try:
-            self.parametrization_bins.items()
-        except AttributeError:
-            self.parametrization_bins = self.parametrization_bins.item()
+        # A dict, or a 0-d object array from a cache.
+        self.parametrization_bins = np.asarray(fitted_parameters["parametrization_bins"]).item()
 
         self.keys = list(self.parametrization_bins.keys())
 
@@ -207,7 +204,7 @@ class KingSpatialLikelihood:
 
         # Optionally build the RA-marginalized PDF for signal-subtraction likelihoods.
         self.mkpdf = None
-        self._marg_source_decs = None
+        self._marg_source_decs = np.empty(0)
         self._marg_matrices = []
         if enable_marginalization:
             if marginalization_source_decs is None:
@@ -247,8 +244,8 @@ class KingSpatialLikelihood:
 
     def _sources_match(
         self,
-        source_ras: npt.NDArray[Any],
-        source_decs: npt.NDArray[Any],
+        source_ras: npt.NDArray[Any] | None,
+        source_decs: npt.NDArray[Any] | None,
         source_extensions: npt.NDArray[Any] | None = None,
     ) -> bool:
         if self.source_ras is None:

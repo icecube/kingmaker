@@ -1,8 +1,23 @@
+from typing import overload
+
 import numpy as np
 import numpy.typing as npt
-from numba import njit, prange
+from numba import njit
 
 from .distribution import _unnormalized_pdf
+
+
+@overload
+def angular_distance(src_ra: float, src_dec: float, ra: float, dec: float) -> float: ...
+
+
+@overload
+def angular_distance(
+    src_ra: float | npt.NDArray[np.floating],
+    src_dec: float | npt.NDArray[np.floating],
+    ra: npt.NDArray[np.floating],
+    dec: float | npt.NDArray[np.floating],
+) -> npt.NDArray[np.floating]: ...
 
 
 @njit(cache=True)
@@ -354,7 +369,7 @@ def _build_marginalized_grid(
     n_delta_dec = len(signed_delta_dec_grid)
 
     grid = np.zeros((n_dec, n_alpha, n_beta, n_delta_dec))
-    for i in prange(n_dec):
+    for i in range(n_dec):
         ra_max = _ra_half_width(dec_true_grid[i], angular_cutoff)
         ra_scale = alpha_grid[0] / 2 / np.cos(dec_true_grid[i])
         ra_grid = ra_scale * np.sinh(np.linspace(0.0, np.arcsinh(ra_max / ra_scale), n_ra_bins + 1))

@@ -63,7 +63,7 @@ class KingPDF:
         float or ndarray
             Normalization constant(s) such that PDF integrates to 1.
         """
-        return _norm(alpha, beta, self.angular_cutoff)
+        return _norm(alpha, beta, self.angular_cutoff)  # type: ignore[no-any-return]
 
     def pdf_from_norm(
         self,
@@ -99,7 +99,7 @@ class KingPDF:
             ``norm * unnormalized_pdf(x, alpha, beta)``, broadcast over
             inputs.
         """
-        return norm * _unnormalized_pdf(x, alpha, beta)
+        return norm * _unnormalized_pdf(x, alpha, beta)  # type: ignore[no-any-return]
 
     def pdf(
         self,

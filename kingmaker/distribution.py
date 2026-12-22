@@ -107,9 +107,9 @@ def _norm(
         Normalization constants such that PDF integrates to 1 over the sphere.
     """
     alpha2beta = alpha**2 * beta
-    return (beta - 1) / (
+    return (beta - 1) / (  # type: ignore[no-any-return]
         2 * np.pi * alpha2beta * (1 - (1 + (1 - np.cos(maximum)) / alpha2beta) ** (1 - beta))
-    )  # type: ignore[no-any-return]
+    )
 
 
 @njit(cache=True)
