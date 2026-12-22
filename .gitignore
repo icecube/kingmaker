@@ -106,3 +106,6 @@ docs/_build/
 
 # Written by examples/fitting_demo.ipynb
 examples/king_fits/
+
+# Source of examples/fermi_data/template_dif.npy; see examples/template_demo.ipynb
+examples/fermi_data.tar.gz
