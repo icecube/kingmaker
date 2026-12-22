@@ -22,7 +22,6 @@ from kingmaker.wrapper import KingSpatialLikelihood
 
 RNG_SEED = 42
 
-# One shared PDF instance to avoid re-building the 200×200 norm grid per test.
 _KING_PDF = KingPDF()
 
 

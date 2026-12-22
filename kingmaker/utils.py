@@ -218,11 +218,7 @@ def _pre_mask_and_distance(
     for j in range(n_src):
         ra_span[j] = _ra_half_width(src_dec[j], cutoff)
 
-    # First pass: count event-source pairs surviving the cheap box filter, so the
-    # output arrays below can be allocated at exactly that size. This count is an
-    # exact upper bound on the final number of pairs, not an approximation -- the
-    # box filter is a superset of the exact cutoff, so the second pass below still
-    # discards any pairs whose exact distance lands outside the cutoff.
+    # Count box survivors (a superset of events within the cutoff angular distance) to size outputs.
     n_candidates = 0
     for i in range(n_events):
         ra_i = ra[i]
@@ -236,9 +232,7 @@ def _pre_mask_and_distance(
     distances = np.empty(n_candidates, dtype=np.float64)
     count = 0
 
-    # A second pass. This time, we have the correct sized output arrays, so we can
-    # filter events for each source, compute the angular distances, and write them
-    # to the output arrays.
+    # Keep pairs within cutoff.
     for i in range(n_events):
         ra_i = ra[i]
         dec_i = dec[i]

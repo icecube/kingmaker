@@ -163,18 +163,14 @@ def _cdf_and_gradient(
     ZeroDivisionError
         If the normalization integral rounds to zero, i.e. alpha² · beta ≫ 1 - cos(angular_cutoff).
     """
-    # CDF values via existing normalized functions (no logic duplication)
     alpha2beta = alpha * alpha * beta
     norm_val = _norm(alpha, beta, angular_cutoff)
     cdf = norm_val * _unnormalized_cdf(x, alpha, beta)
 
-    # norm_val = (beta-1) / (2*pi*alpha2beta*norm_denom), so recover norm_denom
-    # and power_term_cutoff = 1 - norm_denom without repeating the power computation
+    # norm_val = (beta-1) / (2*pi*alpha2beta*norm_denom)
     norm_denom = (beta - 1.0) / (2.0 * np.pi * alpha2beta * norm_val)
     power_term_cutoff = 1.0 - norm_denom
 
-    # power_base_cutoff is needed for the log and ratio terms in the derivatives;
-    # it cannot be recovered from norm_val alone
     one_minus_cos_cutoff = 1.0 - np.cos(angular_cutoff)
     power_base_cutoff = 1.0 + one_minus_cos_cutoff / alpha2beta
 

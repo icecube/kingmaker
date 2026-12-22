@@ -322,7 +322,6 @@ class KingSpatialLikelihood:
         ):
             return
 
-        # Make sure we have a matching number of source_ras and source_decs if we're given multiple sources.
         if (source_ras is None) and (source_decs is None):
             raise ValueError(
                 "No source_ras and source_decs were provided to the set_events function."
@@ -586,9 +585,7 @@ class KingSpatialLikelihood:
         i, j, t = self._gamma_bracket(gamma)
         lo = self._pdf_matrices[i]
         hi = self._pdf_matrices[j]
-        # lo/hi share identical .indices/.indptr (built together in set_events), so
-        # the interpolated matrix can reuse them directly instead of paying for
-        # lo.copy()'s full deep copy just to overwrite its .data right after.
+        # lo and hi share sparsity.
         data = (1.0 - t) * lo.data + t * hi.data
         return csr_array((data, lo.indices, lo.indptr), shape=lo.shape, copy=False)
 
@@ -646,7 +643,6 @@ class KingSpatialLikelihood:
         i, j, t = self._gamma_bracket(gamma)
         lo = self._marg_matrices[i]
         hi = self._marg_matrices[j]
-        # lo/hi share identical .indices/.indptr by construction (see set_events),
-        # so reuse them directly instead of lo.copy()'s full deep copy.
+        # lo and hi share sparsity.
         data = (1.0 - t) * lo.data + t * hi.data
         return csr_array((data, lo.indices, lo.indptr), shape=lo.shape, copy=False)
