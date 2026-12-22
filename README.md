@@ -99,8 +99,9 @@ Fit King distribution parameters to simulated signal events as a function of an 
 from kingmaker.fitting import KingPSFFitter
 import numpy as np
 
-# Load your signal MC events (structured array)
-# Must contain: 'ra', 'dec', 'trueRa', 'trueDec'
+# Load your signal MC events (structured array). Must contain 'ra', 'dec',
+# 'trueRa', 'trueDec', the binning fields, and 'ow' and 'trueE' for spectral
+# weighting (pass weight_field=None for equal weights).
 signal_events = np.load('signal_mc.npy')
 
 # Define parameterization binning
@@ -124,14 +125,14 @@ fitter = KingPSFFitter(
 results = fitter.fit_all_bins(verbose=True)
 
 # Access fitted parameters
-alpha_fit = results['alpha']  # Shape: (n_gamma, n_energy, n_dec, n_sigma)
+alpha_fit = results['alpha']  # Shape: (n_extension, n_gamma, n_logE, n_dec, n_angErr)
 beta_fit = results['beta']
 
 # Get interpolators for continuous evaluation (default method="nearest")
 alpha_interp, beta_interp = fitter.get_interpolator(gamma_index=0, method="linear")
 
 # Evaluate at arbitrary points
-test_point = np.array([[3.5, np.arcsin(0.0), np.radians(1.0)]])  # [logE, dec, sigma]
+test_point = np.array([[3.5, np.arcsin(0.0), np.radians(1.0)]])  # [logE, dec, angErr]
 alpha_value = alpha_interp(test_point)
 beta_value = beta_interp(test_point)
 ```
