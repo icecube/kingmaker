@@ -13,6 +13,8 @@ from .utils import _bin_index, angular_distance, offset_position
 def _weighted_median(values: npt.NDArray[np.floating], weights: npt.NDArray[np.floating]) -> float:
     order = np.argsort(values)
     cumulative = np.cumsum(weights[order])
+    if not np.isfinite(cumulative[-1]) or cumulative[-1] <= 0:
+        return float("nan")
     return float(values[order][np.searchsorted(cumulative, 0.5 * cumulative[-1])])
 
 
