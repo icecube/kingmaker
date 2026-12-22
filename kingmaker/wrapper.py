@@ -30,6 +30,89 @@ class KingSpatialLikelihood:
     trial, :meth:`set_events` assigns each event its bin's parameters and
     precomputes sparse PDF matrices; :meth:`evaluate_pdf` and
     :meth:`evaluate_marginalized_pdf` interpolate them in spectral index.
+
+    Parameters
+    ----------
+    signal_events : structured array or mapping of arrays
+        Signal MC events with the fields listed in
+        :class:`~kingmaker.fitting.KingPSFFitter`. Only used when fitting, not
+        when parameters are loaded from ``cache_name``.
+    parametrization_bins : dict
+        Observable names mapped to a number of equal-probability bins (int) or
+        explicit bin edges. Events passed to :meth:`set_events` need these fields.
+    dpsi_nbins : int, optional
+        Number of angular error bins in each fit. Default is 101.
+    minimum_counts : int, optional
+        Minimum number of events required to fit a bin. See
+        :class:`~kingmaker.fitting.KingPSFFitter` for how other bins are
+        filled. Default is 100.
+    spectral_indices : sequence of float, optional
+        Spectral indices to fit at, in ascending order. Evaluation at other
+        spectral indices within this range interpolates linearly. Default is
+        (1.0, 2.0, 3.0, 4.0).
+    angular_cutoff : float, optional
+        Maximum event-source separation in radians for :meth:`evaluate_pdf`;
+        the PDF is normalized within it. Fits always use pi. Default is pi.
+    cache_parameters : bool, optional
+        If True, load the fitted parameters from ``cache_name`` when it exists,
+        otherwise fit and save them there. Default is True.
+    cache_name : str, optional
+        Path of the ``.npz`` parameter cache. Default is
+        ``"./king_parameters_cache.npz"``.
+    remove_weight_outliers : bool, optional
+        If True, drop events with weights outside ``weight_outlier_percentiles``
+        in each bin before fitting. Default is True.
+    weight_outlier_percentiles : tuple of float, optional
+        Range of weight percentiles (0-100) kept in each bin, by sorted index
+        rather than cumulative weight. Default is (0, 95).
+    weight_field : str or None, optional
+        Field name for oneweight. If None, events are weighted equally.
+        Default is ``"ow"``.
+    true_ra_name : str, optional
+        Field name of the true right ascension in radians. Default is ``"trueRa"``.
+    true_dec_name : str, optional
+        Field name of the true declination in radians. Default is ``"trueDec"``.
+    true_energy_name : str, optional
+        Field name of the true energy. Default is ``"trueE"``.
+    enable_marginalization : bool, optional
+        If True, build a :class:`~kingmaker.pdf.MarginalizedKingPDF` for
+        :meth:`evaluate_marginalized_pdf`. Default is False.
+    marginalization_source_decs : ndarray, optional
+        Source declinations in radians. Required if ``enable_marginalization``
+        is True, and must match the ``source_decs`` passed to :meth:`set_events`.
+    marginalization_angular_cutoff : float, optional
+        Angular cutoff in radians for the marginalized PDF. Defaults to
+        ``angular_cutoff``.
+    marginalization_points_alpha : ndarray, optional
+        Alpha grid points in radians for the marginalized PDF. Default is that
+        of :class:`~kingmaker.pdf.MarginalizedKingPDF`.
+    marginalization_points_beta : ndarray, optional
+        Beta grid points for the marginalized PDF. Default is that of
+        :class:`~kingmaker.pdf.MarginalizedKingPDF`.
+    marginalization_n_signed_delta_dec : int, optional
+        Number of declination-offset grid points for the marginalized PDF.
+        Default is 200.
+    marginalization_n_ra_bins : int, optional
+        Number of RA integration intervals for the marginalized PDF. Default
+        is 100.
+    extension_grid : ndarray, optional
+        Source extensions (Gaussian sigma) in radians to fit at. Sources in
+        :meth:`set_events` use the nearest value. Default is [0.0], a point
+        source, or the cached grid.
+    bin_with_weights : bool, optional
+        If True, integer bin specifications use signal-weighted percentiles.
+        Default is False.
+    verbose : bool, optional
+        Print fit progress. Default is True.
+
+    Raises
+    ------
+    ValueError
+        If the cache at ``cache_name`` does not match the requested
+        ``spectral_indices``, ``extension_grid``, ``bin_with_weights``, or
+        ``parametrization_bins`` keys and explicit edges (delete it and
+        refit), or if ``enable_marginalization`` is True without
+        ``marginalization_source_decs``.
     """
 
     # Configuration parameters
