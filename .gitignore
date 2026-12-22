@@ -103,3 +103,6 @@ Thumbs.db
 # docs
 docs/generated/
 docs/_build/
+
+# Written by examples/fitting_demo.ipynb
+examples/king_fits/
