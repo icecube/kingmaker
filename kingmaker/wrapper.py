@@ -233,15 +233,16 @@ class KingSpatialLikelihood:
             )
 
     def _events_match(self, events: npt.NDArray[Any]) -> bool:
+        """True if ``events`` has the positions last passed to :meth:`set_events`."""
         if self.events is None:
             return False
-        if events is None:
+        if events is None or events is self.events:
             return True
-        if len(self.events) != len(events):
-            return False
-        result = np.array_equal(self.events["ra"][::10], events["ra"][::10])
-        result &= np.array_equal(self.events["dec"][::10], events["dec"][::10])
-        return result
+        return bool(
+            len(self.events) == len(events)
+            and np.array_equal(self.events["ra"], events["ra"])
+            and np.array_equal(self.events["dec"], events["dec"])
+        )
 
     def _sources_match(
         self,

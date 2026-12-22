@@ -339,6 +339,19 @@ class TestEvaluatePdfMismatch:
         with pytest.raises(RuntimeError):
             likelihood.evaluate_pdf(other_events, gamma=2.0)
 
+    def test_raises_on_one_changed_event(self, likelihood):
+        events = _make_events(10, np.random.default_rng(5))
+        likelihood.set_events(events, source_ras=np.array([0.0]), source_decs=np.array([0.0]))
+        other_events = events.copy()
+        other_events["ra"][1] += 0.1
+        with pytest.raises(RuntimeError):
+            likelihood.evaluate_pdf(other_events, gamma=2.0)
+
+    def test_equal_copy_matches(self, likelihood):
+        events = _make_events(10, np.random.default_rng(5))
+        likelihood.set_events(events, source_ras=np.array([0.0]), source_decs=np.array([0.0]))
+        likelihood.evaluate_pdf(events.copy(), gamma=2.0)
+
 
 class TestBufferReuseAcrossTrials:
     """Same-length, different-mask trials must not leak stale values between
